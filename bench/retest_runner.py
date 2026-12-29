@@ -766,6 +766,9 @@ def _longctx() -> list[tuple[str, str, str]]:
 # read from the registration, each line's system and user message sent as they
 # are, in the file's order, under its tag.
 H_PROMPT_FILE = "bench/prompts/h_prompts.jsonl"
+# Phase S's run reads its own file under the same rules (bench/S_HARNESS.md); its load pilot reads Phase H's
+S_PROMPT_FILE = "bench/prompts/s_prompts.jsonl"
+PROMPT_FILE_REL = H_PROMPT_FILE                       # the file BENCH_PROMPTS=h100 read
 H_FILE_SHA = ""
 H_ALL_PROMPTS: list[tuple[str, str, str]] = []
 
@@ -773,20 +776,22 @@ H_ALL_PROMPTS: list[tuple[str, str, str]] = []
 def _h100() -> list[tuple[str, str, str]]:
     """The 100 requests of an arm-run in the file's order, or the tags
     BENCH_ONLY_TAGS names, in that order."""
-    global H_FILE_SHA
-    path = Path(__file__).resolve().parent / "prompts" / "h_prompts.jsonl"
+    global H_FILE_SHA, PROMPT_FILE_REL
+    if os.environ.get("BENCH_S_RUN", "").strip().lower() == "on" and not _env_bool("BENCH_LOAD_PILOT", False):
+        PROMPT_FILE_REL = S_PROMPT_FILE
+    path = Path(__file__).resolve().parent / "prompts" / Path(PROMPT_FILE_REL).name
     want = os.environ.get("BENCH_PROMPT_FILE_SHA", "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", want):
-        sys.exit(f"BENCH_PROMPTS=h100 needs BENCH_PROMPT_FILE_SHA, the registered sha256 of {H_PROMPT_FILE}, "
+        sys.exit(f"BENCH_PROMPTS=h100 needs BENCH_PROMPT_FILE_SHA, the registered sha256 of {PROMPT_FILE_REL}, "
                  f"as 64 hex digits")
     try:
         raw = path.read_bytes()
     except OSError as e:
-        sys.exit(f"{H_PROMPT_FILE} cannot be read: {e}")
+        sys.exit(f"{PROMPT_FILE_REL} cannot be read: {e}")
     # hashlib here: this runs at import, before the helpers below are defined
     H_FILE_SHA = hashlib.sha256(raw).hexdigest()
     if H_FILE_SHA != want:
-        sys.exit(f"{H_PROMPT_FILE} has sha256 {H_FILE_SHA}, not the registered {want}")
+        sys.exit(f"{PROMPT_FILE_REL} has sha256 {H_FILE_SHA}, not the registered {want}")
     # split on b"\n" alone, as bench/h_prompts.py writes and reads it
     lines = raw.split(b"\n")
     if lines and lines[-1] == b"":
@@ -797,12 +802,12 @@ def _h100() -> list[tuple[str, str, str]]:
             rec = json.loads(ln)
             tag, system, user = rec["tag"], rec["system"], rec["user"]
         except (ValueError, KeyError, TypeError) as e:
-            sys.exit(f"{H_PROMPT_FILE} line {i} is not a prompt with tag, system and user: {e}")
+            sys.exit(f"{PROMPT_FILE_REL} line {i} is not a prompt with tag, system and user: {e}")
         if not (isinstance(tag, str) and re.fullmatch(r"[a-z][a-z0-9_]*", tag)
                 and isinstance(system, str) and isinstance(user, str)):
-            sys.exit(f"{H_PROMPT_FILE} line {i}: its tag, system or user is not as bench/h_prompts.py writes them")
+            sys.exit(f"{PROMPT_FILE_REL} line {i}: its tag, system or user is not as bench/h_prompts.py writes them")
         if tag in G_META:
-            sys.exit(f"{H_PROMPT_FILE} gives the tag {tag} twice")
+            sys.exit(f"{PROMPT_FILE_REL} gives the tag {tag} twice")
         G_META[tag] = {"kind": rec.get("kind")}
         out.append((tag, system, user))
     G_ALL_TAGS[:] = [t for t, _, _ in out]
@@ -813,7 +818,7 @@ def _h100() -> list[tuple[str, str, str]]:
     if G_ONLY_TAGS:
         unknown = [t for t in G_ONLY_TAGS if t not in G_ALL_TAGS]
         if unknown:
-            sys.exit(f"BENCH_ONLY_TAGS names {', '.join(unknown)}, not in {H_PROMPT_FILE}")
+            sys.exit(f"BENCH_ONLY_TAGS names {', '.join(unknown)}, not in {PROMPT_FILE_REL}")
         if len(set(G_ONLY_TAGS)) != len(G_ONLY_TAGS):
             sys.exit("BENCH_ONLY_TAGS names a tag twice")
         out = [x for x in out if x[0] in G_ONLY_TAGS]
@@ -1406,6 +1411,17 @@ if R_RUN not in ("", "on", "off"):
 R_RUN = R_RUN == "on"
 if R_RUN and not P_RUN:
     sys.exit("BENCH_R_RUN=on is Phase R's, on Phase P's harness: it needs BENCH_P_RUN=on")
+# Phase S (bench/S_HARNESS.md): Phase P's harness with the new file alone, sixteen arms, the registered
+# schedule of sub-blocks and, in the run, its own prompt file. Its arms and schedule are
+# analysis/s_predictions.py's; its crash, collapse and file rules are Phase R's.
+S_RUN = os.environ.get("BENCH_S_RUN", "").strip().lower()
+if S_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_S_RUN={S_RUN!r} is not on or off")
+S_RUN = S_RUN == "on"
+if S_RUN and not P_RUN:
+    sys.exit("BENCH_S_RUN=on is Phase S's, on Phase P's harness: it needs BENCH_P_RUN=on")
+if S_RUN and R_RUN:
+    sys.exit("BENCH_S_RUN=on and BENCH_R_RUN=on are two phases' runs: set one")
 # Phase Q (bench/Q_HARNESS.md, item 2): Phase N's build, argv and Qwen4 file, one request at a time with
 # resume, at each arm's own sampling: an arm's name is Phase N's Qwen4 arm with Phase Q's suffixes, outermost
 # first `-prob` (probabilistic drafts), `-s<N>` (the seed) and `-t1` (the file's default sampling), read by
@@ -3780,7 +3796,8 @@ LOAD_FACTS: dict = {}
 
 
 def position_counts(schedule: list[list[str]]) -> dict[str, list[int]]:
-    pos: dict[str, list[int]] = {a: [] for a in schedule[0]}
+    # every arm of every row: Phase S's rows hold different arms
+    pos: dict[str, list[int]] = {a: [] for order in schedule for a in order}
     for order in schedule:
         for i, a in enumerate(order):
             pos[a].append(i + 1)
@@ -3896,6 +3913,19 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
                      f"{', '.join(R_.ARMS)}, in {R_.SUB_BLOCKS} sub-blocks with seed {R_.SEED}, not "
                      f"{', '.join(arms)} in {repeats} with seed {SCHEDULE_SEED}")
         return [[a for x in R_.schedule() if x["super"] == s for a in x["arms"]] for s in range(R_.SUPER_BLOCKS)]
+    if S_RUN and mode != "williams" and repeats != 1:
+        sys.exit(f"BENCH_S_RUN=on: more than one repeat is Phase S's square, BENCH_ORDER=williams, not "
+                 f"{mode} in {repeats}")
+    if mode == "williams" and S_RUN:
+        # Phase S's square: the registered sub-blocks (analysis/s_predictions.py `schedule`), the three of a
+        # super-block joined into one row, so a repeat is a super-block; an arm's record carries its
+        # condition's sub-block (`s_sub_block`). The exact arms are held here: a retry's invocation runs one
+        S_ = _s_predictions()
+        if (arms, repeats, SCHEDULE_SEED) != (list(S_.ARMS), S_.SUPER_BLOCKS, S_.SEED):
+            sys.exit(f"BENCH_S_RUN=on: the square is Phase S's {len(S_.ARMS)} arms in the order "
+                     f"{', '.join(S_.ARMS)}, in {S_.SUPER_BLOCKS} super-blocks with seed {S_.SEED}, not "
+                     f"{', '.join(arms)} in {repeats} with seed {SCHEDULE_SEED}")
+        return [[a for x in S_.schedule() if x["super"] == s for a in x["arms"]] for s in range(S_.SUPER_BLOCKS)]
     if mode == "williams" and Q_DESIGN:
         # Phase Q: the design's arms and rows; 8x6 runs the eight arms' square's first six rows, the square drawn
         # whole and checked balanced first, so the six rows are the registered square's
@@ -4961,6 +4991,25 @@ def _r_predictions():
     return _R_PRED
 
 
+_S_PRED = None
+
+
+def _s_predictions():
+    """analysis/s_predictions.py, Phase S's arms, sub-blocks and prompt file, imported once when first needed."""
+    global _S_PRED
+    if _S_PRED is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analysis"))
+        import s_predictions as _sp  # noqa: E402
+        _S_PRED = _sp
+    return _S_PRED
+
+
+def s_sub_block(arm: str, row: int) -> int:
+    """The sub-block of its condition that `arm` runs in Phase S's super-block `row`: the index its record
+    carries."""
+    return next(x["sub"] for x in _s_predictions().schedule() if x["super"] == row and arm in x["arms"])
+
+
 _D_REPORT = None
 
 
@@ -5158,7 +5207,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
                              offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK, streamed=True,
                              since_ready_s=t_req0 - inst["ready_perf"])
                     if LOAD_PILOT:
-                        r.update(r_collapse_facts(arm, r) if R_RUN else p_collapse_facts(r))
+                        r.update(r_collapse_facts(arm, r) if R_RUN or S_RUN else p_collapse_facts(r))
                     with lock:
                         rows.append(r)
                     if LOAD_PILOT:
@@ -5436,13 +5485,15 @@ def g_pilot_record(res: dict) -> dict:
 
 
 def validate_resume_run(out: Path, arms: list[str], repeats: int, results: list[dict],
-                        queued: bool = False) -> list[str]:
+                        queued: bool = False, expected: set | None = None) -> list[str]:
     """`validate_run` for arm-runs under BENCH_RESUME=on: every (arm, repeat) once,
     each instance's identity, teardown and log, every request answered (one
     left for retry, or unanswered in a pilot, is a problem), none not scheduled,
-    and the files, each named as its contents say."""
+    and the files, each named as its contents say. `expected` names the (arm,
+    repeat) pairs of a square whose repeats are not every arm's (Phase S's)."""
     problems: list[str] = []
-    expected = {(a, r) for a in arms for r in range(repeats)}
+    if expected is None:
+        expected = {(a, r) for a in arms for r in range(repeats)}
     seen: dict = {}
     for res in results:
         key = (res.get("arm"), res.get("repeat"))
@@ -5704,6 +5755,8 @@ def p_problems(arms: list[str]) -> list[str]:
                    f"BENCH_REQUEST_LIMITS=all:{hang}, not {_LIMITS_RAW or 'unset'}")
     if R_RUN:
         out += r_problems(arms)
+    if S_RUN:
+        out += s_problems(arms)
     return out
 
 
@@ -5753,11 +5806,27 @@ def r_problems(arms: list[str]) -> list[str]:
     return out
 
 
-def validate_p_run(out: Path, arms: list[str], repeats: int, results: list[dict]) -> list[str]:
+def s_problems(arms: list[str]) -> list[str]:
+    """Phase S's refusals (bench/S_HARNESS.md), beside Phase P's one file: each arm one of the sixteen; the
+    run's prompt file Phase S's, and its load pilot's never that one."""
+    S_ = _s_predictions()
+    out = [f"BENCH_S_RUN=on: {a} is not one of Phase S's {len(S_.ARMS)} arms"
+           for a in arms if parse_arm(a) is not None and a not in S_.ARMS]
+    if LOAD_PILOT and H_FILE_SHA == S_.PROMPTS_SHA:
+        out.append(f"BENCH_S_RUN=on: a load pilot reads Phase H's file: no prompt of {S_.PROMPTS} reaches a "
+                   f"server before the run")
+    if not LOAD_PILOT and H_FILE_SHA != S_.PROMPTS_SHA:
+        out.append(f"BENCH_S_RUN=on: the run reads {S_.PROMPTS}, sha256 {S_.PROMPTS_SHA}, not a file of sha256 "
+                   f"{H_FILE_SHA or 'none'}")
+    return out
+
+
+def validate_p_run(out: Path, arms: list[str], repeats: int, results: list[dict],
+                   expected: set | None = None) -> list[str]:
     """`validate_resume_run` for Phase P's arm-runs, each one server: every request queued answered once (a
     crashed arm-run is a problem, run again whole by the driver), the log's tasks per slot the record's, the
     warm-up's N requests one a slot, no unified cache."""
-    problems = validate_resume_run(out, arms, repeats, results, queued=True)
+    problems = validate_resume_run(out, arms, repeats, results, queued=True, expected=expected)
     for res in results:
         arm, rep = res.get("arm"), res.get("repeat")
         n = arm_concurrency(arm) if parse_arm(str(arm)) else None
@@ -6539,7 +6608,7 @@ def main() -> None:
             "peak_interval_s": PEAK_INTERVAL_S if LOAD_PILOT else None}
            if PROMPT_SET_NAME == "longctx" or RESUME else {}),
         # Phase H: the prompt file, each arm's binary and build, and what each build must be
-        **({"prompt_file": H_PROMPT_FILE, "prompt_file_sha256": H_FILE_SHA} if PROMPT_SET_NAME == "h100" else {}),
+        **({"prompt_file": PROMPT_FILE_REL, "prompt_file_sha256": H_FILE_SHA} if PROMPT_SET_NAME == "h100" else {}),
         **({"bin_suffix": BIN_SUFFIX,
             "arm_build": {a: arm_build(a) for a in arms}, "arm_server_bin": {a: arm_server_bin(a) for a in arms},
             "build_record": {"path": H_RECORD_REL, "sha256": H_RECORD_SHA},
@@ -6574,6 +6643,8 @@ def main() -> None:
            if P_RUN else {}),
         # Phase R: the registered sub-blocks, each with the arm before its first (bench/R_HARNESS.md)
         **({"r_run": True, "r_sub_blocks": _r_predictions().schedule()} if R_RUN else {}),
+        # Phase S: the same of its sub-blocks (bench/S_HARNESS.md)
+        **({"s_run": True, "s_sub_blocks": _s_predictions().schedule()} if S_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -6601,6 +6672,10 @@ def main() -> None:
         **({"ordering": "Phase R's sub-blocks: one repeat is a super-block, one Williams-square row of each "
                         "condition's four arms; balanced within each condition's sub-blocks, not within a repeat"}
            if R_RUN and ORDER_MODE == "williams" else {}),
+        **({"ordering": "Phase S's sub-blocks: one repeat is a super-block, one Williams-square row of c2's "
+                        "arms, of c4's and of one condition's at one in flight, whose record carries its "
+                        "condition's sub-block; balanced within each condition's sub-blocks, not within a repeat"}
+           if S_RUN and ORDER_MODE == "williams" else {}),
         "gpu_fields": GPU_FIELDS,
         "nvidia_smi": nvidia_smi(),
     }
@@ -6628,16 +6703,18 @@ def main() -> None:
         print(f"\n=== repeat {rep}  order: {' -> '.join(order)} ===", flush=True)
         for arm in order:
             if P_RUN:
+                # in Phase S's square a repeat is a super-block, and a record's index its arm's sub-block
+                k = s_sub_block(arm, rep) if S_RUN and ORDER_MODE == "williams" else rep
                 try:
-                    res = run_arm_p(arm, rep, results)
+                    res = run_arm_p(arm, k, results)
                 except DriverGone as e:
                     (OUT / "DRIVER_GONE.json").write_text(json.dumps(
-                        {"arm": arm, "repeat": rep, "reason": str(e)}, indent=2) + "\n")
+                        {"arm": arm, "repeat": k, "reason": str(e)}, indent=2) + "\n")
                     print(f"\n=== RUN STOPPED: {e} ===", flush=True)
                     sys.exit(6)
                 # every crash already ran the crash gate (p_crash), so none runs here
                 results.append(g_pilot_record(res) if LOAD_PILOT else res)
-                _g_record_path(arm, rep).write_text(record_json(results[-1]) + "\n")
+                _g_record_path(arm, k).write_text(record_json(results[-1]) + "\n")
                 continue
             if RESUME:
                 # Phase G: every crash already ran the crash gate, so none runs here
@@ -6743,8 +6820,14 @@ def main() -> None:
         except (SystemExit, OSError) as e:
             after["alt_target2_files"] = [{"error": str(e)}]
     model_moved = moved_models(manifest, after)
-    problems = (validate_p_run if P_RUN else validate_resume_run if RESUME else validate_run)(
-        OUT, arms, REPEATS, results)
+    # Phase S's square: a super-block holds twelve of the sixteen arms, each at its condition's sub-block
+    s_square = {(a, s_sub_block(a, rep)) for rep, order in enumerate(SCHEDULE) for a in order} \
+        if S_RUN and ORDER_MODE == "williams" else None
+    if s_square is None:
+        problems = (validate_p_run if P_RUN else validate_resume_run if RESUME else validate_run)(
+            OUT, arms, REPEATS, results)
+    else:
+        problems = validate_p_run(OUT, arms, REPEATS, results, expected=s_square)
     if model_moved:
         problems.append("a model file changed while the matrix ran: " + "; ".join(model_moved))
     stamp = {
@@ -6752,7 +6835,7 @@ def main() -> None:
         "completed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "arms": arms, "repeats": REPEATS, "prompt_set": PROMPT_SET_NAME,
         "n_prompts": len(PROMPTS),
-        "expected_arm_runs": len(arms) * REPEATS,
+        "expected_arm_runs": len(arms) * REPEATS if s_square is None else len(s_square),
         "observed_arm_runs": len(results),
         "order_mode": ORDER_MODE,
         "schedule_is_position_balanced": manifest["schedule_is_position_balanced"],

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
+import s_results as SRS  # noqa: E402
 
 RUN = ROOT / "results" / "q1_20261224_162816"
 REPORT = (ROOT / "analysis" / f"q_report_{RUN.name}.md").read_text(encoding="utf-8")
@@ -62,12 +63,17 @@ class TheHeat(unittest.TestCase):
 
     def test_the_slowdown_counts_are_the_telemetrys(self):
         h = self.heat()
-        self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q R".split()))
+        self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q R S S".split()))
         hw, during, crash, hw_during, qwen36 = {}, {}, {}, 0, 0
         share = arm_below = single_below = 0.0
-        for phase in h["runs"]:
-            d, = (x for x in (ROOT / "results").iterdir()
-                  if x.name.split("_")[0] in (phase.lower(), phase.lower() + "1"))
+        share_by_run: dict = {}
+        by_run = {}
+        for d in sorted((ROOT / "results").iterdir()):
+            stem = d.name.split("_")[0]
+            phase = stem.upper() if stem in ("a2", "d1", "d2", "d3") else stem[:-1].upper() if stem.endswith("1") \
+                else stem.upper()
+            if phase not in h["runs"] or not d.is_dir():
+                continue
             lines = [x.split(", ") for x in (d / "telemetry.csv").read_text(encoding="utf-8").splitlines()[1:]]
             tel = [(self.stamp(x[0]), int(x[-1], 16), float(x[5].split()[0])) for x in lines if len(x) == 10]
             n = sum(bool(v & 0x40) for _, v, _ in tel)
@@ -95,7 +101,8 @@ class TheHeat(unittest.TestCase):
                 for last in filter(None, cut):
                     end = min(x for x in xid if x > last - 1) + 1
                     crash[phase] += sum(bool(v & 0x20) for t, v, _ in tel if last < t <= end)
-            during[phase] = 0
+            during.setdefault(phase, 0)
+            by_run[d.name] = 0
             for arm, of_arm in spans.items():
                 merged: list = []
                 for b, e in sorted(of_arm):
@@ -110,33 +117,39 @@ class TheHeat(unittest.TestCase):
                     if i < len(merged) and merged[i][0] <= t:
                         inside.append((v, mhz))
                 during[phase] += sum(bool(v & 0x20) for v, _ in inside)
+                by_run[d.name] += sum(bool(v & 0x20) for v, _ in inside)
                 hw_during += sum(bool(v & 0x40) for v, _ in inside)
                 qwen36 += sum(bool(v & 0x20) for v, _ in inside) if phase == "N" and "qwen36" in arm else 0
                 hot = [mhz for v, mhz in inside if v & 0x60]
                 if hot:
                     cool = sum(mhz for v, mhz in inside if not v & 0x60) / (len(inside) - len(hot))
                     share = max(share, len(hot) / len(inside))
+                    share_by_run[d.name] = max(share_by_run.get(d.name, 0.0), len(hot) / len(inside))
                     arm_below = max(arm_below, 1 - sum(hot) / len(hot) / cool)
                     single_below = max(single_below, 1 - min(hot) / cool)
-        self.assertEqual((h["hw"], h["during"], h["hw_during"], h["n_qwen36"], h["crash"]),
-                         (hw, during, hw_during, qwen36, crash))
+        self.assertEqual((h["hw"], h["during"], h["by_run"], h["hw_during"], h["n_qwen36"], h["crash"]),
+                         (hw, during, by_run, hw_during, qwen36, crash))
+        self.assertEqual(h["share_by_run"].keys(), share_by_run.keys())
         for name, got in (("share", share), ("arm_below", arm_below), ("single_below", single_below)):
             self.assertAlmostEqual(h[name], got, places=9, msg=name)
 
     def test_the_words_stop_on_other_counts(self):
         h = self.heat()
-        QR.heat_text(h, ("R",))          # the counts as they are pass, so each change below is what stops it
+        QR.heat_text(h, ("R",), ("S",))  # the counts as they are pass, so each change below is what stops it
         for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)},
-                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}, {"crash": dict(h["crash"], D3=0)},
-                       {"during": dict(h["during"], R=1)}):
+                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06},
+                       {"share_by_run": dict(h["share_by_run"], r1_20261227_091754=0.055)},
+                       {"share_by_run": dict(h["share_by_run"], s1_20261229_032951=0.055)}, {"crash": dict(h["crash"], D3=0)},
+                       {"during": dict(h["during"], R=1)}, {"during": dict(h["during"], S=0)},
+                       {"dirs": dict(h["dirs"], S=h["dirs"]["S"][:1])}):
             with self.subTest(change=list(change)):
                 err = io.StringIO()
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
-                    QR.heat_text(dict(h, **change), ("R",))
+                    QR.heat_text(dict(h, **change), ("R",), ("S",))
 
     def test_the_bounds_are_rounded_up(self):
         h = self.heat()
-        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02), ("R",))
+        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02), ("R",), ("S",))
         self.assertIn("no more than 1.5 % below that of its other samples, and single ones up to 2.0 % below", words)
 
 
@@ -178,11 +191,13 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(doc("docs/phases/q.md"), self.t["docs/phases/q.md, the Phase Q section"] + "\n")
         # the bullet is followed by Phase R's, and the row by Phase R's, which ends the index
         found, index = doc("docs/findings.md"), doc("docs/phases/README.md")
-        rt = RRS.texts()
+        rt, st = RRS.texts(), SRS.texts()
         self.assertIn(self.t["docs/findings.md, what it found, Phase Q"] + "\n"
-                      + rt["docs/findings.md, what it found, Phase R"] + "\n- **MTP changed the generated text", found)
+                      + rt["docs/findings.md, what it found, Phase R"] + "\n"
+                      + st["docs/findings.md, what it found, Phase S"] + "\n- **MTP changed the generated text", found)
         self.assertTrue(index.endswith("\n" + self.t["docs/phases/README.md, the row of phases, Phase Q"] + "\n"
-                                       + rt["docs/phases/README.md, the row of phases, Phase R"] + "\n"), index[-300:])
+                                       + rt["docs/phases/README.md, the row of phases, Phase R"] + "\n"
+                                       + st["docs/phases/README.md, the row of phases, Phase S"] + "\n"), index[-300:])
 
     def test_the_script_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_results.py"), str(RUN.relative_to(ROOT))],
@@ -282,7 +297,7 @@ class TheRefusals(unittest.TestCase):
         with mock.patch.object(QR, "vram_runs", lambda *a: 15):
             self.refused("15 runs read the memory temperature by 2026-12-25, not 16")
         with mock.patch.object(QR, "vram_runs", lambda until=None: 16 if until else 18):
-            self.refused("18 runs read the memory temperature, not 17")
+            self.refused("18 runs read the memory temperature, not 19")
 
     def test_a_memory_temperature_that_failed_another_way(self):
         with tempfile.TemporaryDirectory() as d:
@@ -297,13 +312,13 @@ class TheRefusals(unittest.TestCase):
                     self.assertIn(why, str(e.exception))
 
     def test_the_results_count_the_runs_of_their_date(self):
-        self.assertEqual((QR.vram_runs(QR.DATE), QR.vram_runs()), (16, 17))
+        self.assertEqual((QR.vram_runs(QR.DATE), QR.vram_runs()), (16, 19))
         t = QR.texts(RUN)
         self.assertIn("in each of the 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
         self.assertIn("In all 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
         readme_part = " ".join(t["docs/limitations.md, not covered: memory temperature"].split())
-        self.assertIn("in all 17 of them", readme_part)
-        self.assertIn("In all 17 llama-server runs", readme_part)
+        self.assertIn("in all 19 of them", readme_part)
+        self.assertIn("In all 19 llama-server runs", readme_part)
         self.assertIn("and R's.", readme_part)
 
 

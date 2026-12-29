@@ -622,27 +622,29 @@ def collapse_listing(judgement: dict) -> list[str]:
         "flight are listed and remove nothing)", body)
 
 
-def late_first(data: dict) -> list[str]:
+def late_first(data: dict, groups: list | None = None, what: str = "condition") -> list[str]:
+    """`groups`: [(what a line names, its arms)], each with a median of its own; Phase R's conditions when not
+    given. analysis/s_described.py hands in Phase S's levels."""
     body = []
-    for cond in R.CONDITIONS:
-        got = [(R.arm(k, cond), s, t, PR.first_token_ms(r))
-               for k in R.KEYS for s, t, r in requests(data, R.arm(k, cond))]
+    for where, arms in groups or [(cond, [R.arm(k, cond) for k in R.KEYS]) for cond in R.CONDITIONS]:
+        got = [(arm, s, t, PR.first_token_ms(r)) for arm in arms for s, t, r in requests(data, arm)]
         ms = [x[3] for x in got if x[3] is not None]
         med = st.median(ms) if ms else None
         slow = [x for x in got if med is not None and x[3] is not None and x[3] > PP.SLOW_FIRST * med]
-        body.append(f"- at {cond}: median {num(med, '.1f')} ms over {len(ms)} requests; the first step is "
+        body.append(f"- at {where}: median {num(med, '.1f')} ms over {len(ms)} requests; the first step is "
                     f"{UNAVAILABLE} for {len(got) - len(ms)}; {len(slow) if ms else UNAVAILABLE} later than "
                     f"{PP.SLOW_FIRST} times the median")
         body += [f"  - {arm} sub-block {s} {t}: {x:.1f} ms" for arm, s, t, x in slow]
     return section(
         "Requests whose first streamed token came later than "
-        f"{PP.SLOW_FIRST} times its condition's median (ms from the request to its first streamed step, over the "
-        "condition's counted requests)", body)
+        f"{PP.SLOW_FIRST} times its {what}'s median (ms from the request to its first streamed step, over the "
+        f"{what}'s counted requests)", body)
 
 
-def no_reasoning(data: dict) -> list[str]:
+def no_reasoning(data: dict, thinking: tuple | None = None) -> list[str]:
+    """`thinking`: the arms with thinking on; Phase R's, all in flight, when not given."""
     body = []
-    for arm in FLIGHT_ARMS:
+    for arm in thinking or FLIGHT_ARMS:
         all_ = requests(data, arm)
         none = [(s, t) for s, t, r in all_ if not r.get("reasoning_content")]
         body.append(f"- {arm}: {len(none) if all_ else UNAVAILABLE} of {len(all_)} counted requests")

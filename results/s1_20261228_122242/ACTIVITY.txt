@@ -1,0 +1,38 @@
+The reading of the activity rule for this run (Phase S, by Phase R's "Activity during the run"), made on
+2026-12-29 after the run ended and before analysis/s_report.py printed any report of it. No result file of the
+run had been opened. Read: the transcripts of every agent session on the host, subagents included
+(analysis/session_activity.py's reading, and a second count of its tool calls), the journal
+(analysis/host_journal.py's functions), and the driver's HOST_ACTIVITY.txt, ps_start.txt and ps_end.txt. Times
+are UTC+8.
+
+The rule's window: env.txt's date, 2026-12-28T14:48:30, to RUN_COMPLETE, 2026-12-29T00:49:44.
+
+The rule was broken. Tool calls in the window: 2, both by the session that started the run, both made after the
+operator's message of 21:55:52:
+- 21:56:06, a read of the output file of the session's own background task, the one running the chain. The file
+  held one line, the path of the chain's log. It is not the chain's log, so the rule does not allow this read.
+- 21:56:07, a read of the chain's log, which the rule allows.
+Neither call read a file of the run's directory.
+
+No subagent ran. Background tasks running in the window: 1, the one that started the run; ps_start.txt and
+ps_end.txt show one child of the agent's process, the shell that started it. The operator sent 3 messages
+(21:55:52, 21:56:28, 21:57:53) and the session answered each.
+
+What stopped the run: nothing. It ran to RUN_COMPLETE; the chain's log gives s1 rc=0.
+
+Before the window, from the launch (12:21:08) to env.txt's date: the same session made 1 call, reading the
+chain's log (12:21:11).
+
+Listed with the results, from the journal in the window:
+- SSH logins: 4, all the operator's own account, by public key, from one source: 21:55:50 to 21:57:57, 21:56:04
+  to 21:56:18, 22:22:56 to 22:23:28, and 00:12:42 to 00:26:20. The journal does not say what was run in them.
+- System jobs: systemd-tmpfiles-clean.service 19:15:41, dpkg-db-backup.service 00:00:07.
+- sudo: 193 commands, all by the operator's account: 192 of the runner's VRAM temperature reading and 1 of
+  journalctl, which the driver runs.
+- No cron command, no user service start, no VS Code Server check, download or extension host, and no apt
+  transaction; the chain had stopped the apt timers for the run.
+- No failed login, out-of-memory kill, NVRM or Xid line, segmentation fault, suspend or thermal message, and no
+  journal record of priority err or above.
+
+HOST_ACTIVITY.txt, the driver's own reading at the end of the run: no waiting, following or looping process
+outside the driver's tree.

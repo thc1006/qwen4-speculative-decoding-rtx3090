@@ -4,11 +4,11 @@ As `gh api` gave each issue and pull request on 2026-12-26, with dates in
 UTC+8 ([record](upstream_status.json), which `analysis/disclosures.py
 --upstream` writes). a274a3948 is the build of Phases L1 to H; the #33778
 build, that commit with #33778 cherry-picked, the build of Phases H to K; and
-4897f0762 the upstream build of Phases N, P, Q and R. Whether a build holds a
-merged pull request is `git merge-base --is-ancestor` of its merge commit, or
-GitHub's compare API for a merge commit the clone does not hold; an issue is
-in no build. The preregistration's appendix of 2026-12-22 names the reading of
-that day, which is in the record's git history.
+4897f0762 the upstream build of Phases N, P, Q, R and S. Whether a build holds
+a merged pull request is `git merge-base --is-ancestor` of its merge commit,
+or GitHub's compare API for a merge commit the clone does not hold; an issue
+is in no build. The preregistration's appendix of 2026-12-22 names the reading
+of that day, which is in the record's git history.
 
 | issue or pull request | what it reports or changes | state | in a274a3948 | in the #33778 build | in 4897f0762 |
 |---|---|---|---|---|---|

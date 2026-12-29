@@ -12,12 +12,11 @@ resolves to the newest archived release, and state the release version, as
 [CITATION.cff](CITATION.cff) asks.
 
 **Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s
-memory). Phases G, H, M, I, J, K, N, P, Q and R ran at stock clocks. Do not
+memory). Phases G, H, M, I, J, K, N, P, Q, R and S ran at stock clocks. Do not
 compare rates across the two groups.
 
-**Status, 2026-12-27:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
-H, M, I, J, K, N, P, Q and R have run. Phase S was registered on 2026-12-28
-and has not run.
+**Status, 2026-12-29:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
+H, M, I, J, K, N, P, Q, R and S have run.
 
 ## What it found
 
@@ -26,24 +25,25 @@ the model: it drafts up to a set number of tokens, the draft depth, and the
 model checks them in one pass.
 
 **At stock clocks and 420 W, with Qwen's MTP layer of 2026-12-07 at depth 2,
-one request at a time and thinking on, responses decoded 1.43 to 1.46 times as
+one request at a time and thinking on, responses decoded 1.43 to 1.47 times as
 fast as without speculation, averaged over prompts.**
 
 <a href="docs/figures/headline.svg">
 <picture>
   <source media="(max-width: 600px), (min-width: 768px) and (max-width: 900px)" srcset="docs/figures/headline_narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/headline_dark.svg">
-  <img alt="Estimates and intervals of the decode rate with MTP at depth 2 over the rate without speculation, log scale. Estimates: one request at a time, 1.43 to 1.46 with thinking on and 1.51 with it off; with the server full, 1.22 at two requests in flight and 1.19 at four." src="docs/figures/headline.svg" width="838">
+  <img alt="Estimates and intervals of the decode rate with MTP at depth 2 over the rate without speculation, log scale. Estimates: one request at a time, 1.43 to 1.47 with thinking on and 1.51 with it off; with the server full, 1.22 at two requests in flight and 1.18 to 1.19 at four." src="docs/figures/headline.svg" width="838">
 </picture>
 </a>
 
 Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no
 speculation within one run, so two rows from different runs are not a test of
-one against the other. A rate is a response's tokens over its decode time,
-prompt processing left out, and each prompt weighs the same. With requests in
-flight it is the whole server's rate while it was full, and its interval,
-which covers only variation between repeats of the same prompts, is narrow for
-that reason. Intervals are at 98.33 to 99.44 %. See [the
+one against the other. Rows marked "other prompts" are Phase S's, on 100
+prompts not used to choose the depth. A rate is a response's tokens over its
+decode time, prompt processing left out, and each prompt weighs the same. With
+requests in flight it is the whole server's rate while it was full, and its
+interval, which covers only variation between repeats of the same prompts, is
+narrow for that reason. Intervals are at 98.33 to 99.58 %. See [the
 numbers](docs/figures/numbers.md) and [the findings in
 full](docs/findings.md).
 
@@ -55,15 +55,16 @@ In these results, "shown" means that a phase's registered test passed, and
 "not shown" does not mean equal. Intervals are corrected within one question,
 not across questions or phases.
 
-- **With thinking off, and with two or four requests in flight, the new MTP
-  layer at depth 2 was the fastest setting run.** Against no speculation,
-  Phase R measured 1.51 times the rate with thinking off, over 92 of the 100
-  prompts. With thinking on and the server full, it measured 1.22 times at two
-  requests in flight and 1.19 at four. Depth 1, with either MTP layer, was
-  shown more than 2 % slower than depth 2 in all three cases. Depth 3,
-  llama.cpp's default, was not run. These are for temperature 0, prompts of
-  Phase H's kind and responses of up to 2,048 tokens. Other numbers in flight,
-  and thinking off with more than one request in flight, were not measured.
+- **With thinking off, and with two or four requests in flight, the setting is
+  the new MTP layer at depth 2.** Phase R chose it. Against no speculation it
+  measured 1.51 times the rate with thinking off, over 92 of the 100 prompts,
+  and, with thinking on and the server full, 1.22 times at two requests in
+  flight and 1.19 at four. Depth 1, with either MTP layer, was shown more than
+  2 % slower than depth 2 in all three cases. Depth 3, llama.cpp's default,
+  was not in that run; Phase S ran it on other prompts ([draft
+  depth](#draft-depth)). These are for temperature 0, prompts of Phase H's
+  kind and responses of up to 2,048 tokens. Other numbers in flight, and
+  thinking off with more than one request in flight, were not measured.
   [R](docs/phases/r.md)
 - **On long prompts MTP at depth 2 decodes faster but takes longer to read the
   prompt.** At 65,536 and 113,664 tokens it decoded 1.45 times as fast as
@@ -100,6 +101,16 @@ that is 2. llama.cpp's default depth is 3, so it has to be set.
 </a>
 
 Phase M: 100 prompts, responses of up to 512 tokens, 99 % intervals.
+
+The choice was made and then measured on the same 100 prompts. Phase S ran
+depths 1, 2 and 3 on 100 others. With one request at a time depth 2 is borne
+out on them, thinking on and off: depth 1 was shown more than 2 % slower than
+depth 2, and depth 2 was not shown more than 2 % slower than depth 3. With
+thinking on, depth 2 was also shown to lose no more than 2 % to depth 3. With
+thinking off that was not shown, and depth 3's estimate was higher, 1.54
+against 1.51 times no speculation. With two and four requests in flight the
+new prompts did not decide the depth, and the setting stays.
+[S](docs/phases/s.md)
 
 ### Power limit
 
@@ -143,8 +154,8 @@ pass.
 
 | case | setting | phase |
 |---|---|---|
-| one request at a time, thinking on | as above | M, Q |
-| thinking off, temperature 0 | as above | R |
+| one request at a time, thinking on | as above | M, Q, S |
+| thinking off, temperature 0 | as above | R, S |
 | two or four requests in flight, thinking on, temperature 0 | `--parallel 2 -c 32768` or `--parallel 4 -c 65536` | R |
 | prompts of 65,536 tokens or more | `-ctk f16 -ctv f16 -c 114688`; short responses finish sooner without MTP (see above) | J |
 | power limit | 420 W, or 350 W for less energy per token | K |
@@ -152,9 +163,11 @@ pass.
 The card held at most 20,263 of its 24,123 MiB at a context of 16,384 (Q),
 23,405 at 114,688 (J) and 21,391 with four requests in flight at 65,536 (R).
 M, J and K ran on a274a3948 with
-[#33778](https://github.com/ggml-org/llama.cpp/pull/33778), Q and R on
-4897f0762. [The full table](docs/settings.md) has the other settings, some
-tried only with the card overclocked.
+[#33778](https://github.com/ggml-org/llama.cpp/pull/33778), Q, R and S on
+4897f0762. S tested depth 2 on prompts not used to choose it: it held with one
+request at a time, and with two and four in flight it was not decided. [The
+full table](docs/settings.md) has the other settings, some tried only with the
+card overclocked.
 
 ## The crashes
 
@@ -162,8 +175,8 @@ In the llama-server phases up to F, all run overclocked, 18 to 36 % of runs
 ended in a GPU hang (Xid 109) while processing a prompt. A run here is one
 setting over the 40 prompts once. In a later replay of prompts alone, 44 of
 821 requests crashed with the clock offsets and none of 9,147 without them.
-Phases G, H, M, I, J, K, N, P, Q and R, at stock clocks, had no crash. Which
-of the two offsets matters is not known. [The crashes](docs/crashes.md).
+Phases G, H, M, I, J, K, N, P, Q, R and S, at stock clocks, had no crash.
+Which of the two offsets matters is not known. [The crashes](docs/crashes.md).
 
 ## What these results do not cover
 
@@ -175,10 +188,11 @@ of the two offsets matters is not known. [The crashes](docs/crashes.md).
 - Each phase's comparisons ran in one session. Phase A was repeated whole a
   day later and agreed within 0.001. Phase P ran one of Phase N's comparisons
   again, and Phase R three of Phase P's; they agreed within 0.007 and 0.003.
-- The prompts are MT-Bench's 40 first turns, 100 prompts from dolly, GSM8K and
-  HumanEval (36 to 774 tokens long, median 74) and eight long documents.
-  Phases H, M, I, K, N, P, Q and R all ran the same 100 prompts, and no set
-  was held out.
+- The prompts are MT-Bench's 40 first turns, two sets of 100 from dolly, GSM8K
+  and HumanEval, and eight long documents. Phases H, M, I, K, N, P, Q and R
+  all ran the first set (36 to 774 tokens long, median 74), and Phase S the
+  second. Only the draft depth, at temperature 0, was tested on prompts held
+  out.
 - In Phase Q, which sampled at the model file's defaults, the settings
   compared sent each prompt with one seed, and each setting gave it the same
   response in every block. Its intervals therefore cover timing and the choice
@@ -187,23 +201,24 @@ of the two offsets matters is not known. [The crashes](docs/crashes.md).
   responses may show a larger gain; Phases M and K cannot separate this from
   the kind of prompt.
 - MTP changed the generated text, so the rates compare different responses.
-  Only Phases N, P and R graded any of it, and no verdict reads the grades.
+  Only Phases N, P, R and S graded any of it, and no verdict reads the grades.
 - For Phases L1 to B, the order of registration and run rests on commit times
   set on the author's machine. From Phase D on, each registration was merged
-  on GitHub before its run.
+  on GitHub before its first run. Phase S's note on why it ran again was
+  merged after its second run.
 
 [The full list](docs/limitations.md).
 
 ## How to recompute
 
 No GPU is needed to recompute a report from its run records. Clone the whole
-history, then, for Phase R:
+history, then, for Phase S:
 
 ```sh
 git clone https://github.com/thc1006/qwen4-speculative-decoding-rtx3090
 cd qwen4-speculative-decoding-rtx3090
-python3 analysis/r_report.py results/r1_20261227_091754 |
-  diff - analysis/r_report_r1_20261227_091754.md
+python3 analysis/s_report.py results/s1_20261229_032951 |
+  diff - analysis/s_report_s1_20261229_032951.md
 ```
 
 No output means the report matches. The script uses only the standard library
@@ -256,6 +271,7 @@ later phases; the results are on their pages.
 | <a id="p-thinking-off-and-requests-in-flight-on-phase-ns-build"></a>[P](docs/phases/p.md) | What is MTP's gain with thinking off, and with requests in flight? | Larger with thinking off; smaller in flight, where MTP is still faster. |
 | <a id="q-mtp-at-the-files-default-sampling-on-phase-ns-build"></a>[Q](docs/phases/q.md) | Which setting at the file's default sampling? | Depth 2 with greedy drafts stays. |
 | <a id="r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks"></a>[R](docs/phases/r.md) | Which setting for thinking off, and for two and four requests in flight? | The new layer at depth 2. |
+| <a id="s-the-draft-depth-on-100-prompts-not-used-to-choose-it"></a>[S](docs/phases/s.md) | Does depth 2 hold on prompts not used to choose it? | Yes, with one request at a time. With two and four in flight: not decided. |
 
 ## Upstream llama.cpp
 
@@ -268,7 +284,7 @@ state of each on 2026-12-26, are in [the table](docs/upstream.md).
 |---|---|
 | GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W unless a phase set it |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
-| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R) |
+| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R, S) |
 | Weights | `unsloth/Qwen4-35B-A3B-GGUF`, UD-IQ4_XS: 20.5 GB on the card and an 11.5 GB n-gram table read by the CPU |
 
 <a id="other-measurements"></a>[Revisions, hashes, compiler and CPU

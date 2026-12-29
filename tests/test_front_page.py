@@ -31,7 +31,8 @@ OLD_ANCHORS = (
     "i-mtp-depth-on-responses-of-up-to-2048-tokens j-the-old-file-at-depth-1-against-the-new-file-at-long-context "
     "k-the-power-limit-decode-rate-and-board-energy n-qwen4-against-qwen36-on-one-build "
     "p-thinking-off-and-requests-in-flight-on-phase-ns-build q-mtp-at-the-files-default-sampling-on-phase-ns-build "
-    "r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks the-crashes what-these-results-do-not-cover "
+    "r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks "
+    "s-the-draft-depth-on-100-prompts-not-used-to-choose-it the-crashes what-these-results-do-not-cover "
     "upstream-llamacpp how-the-measurements-are-made the-order-of-registrations-and-runs how-to-recompute "
     "host-build-and-weights other-measurements continuous-integration licence").split()
 
@@ -109,11 +110,11 @@ class TheFrontPage(unittest.TestCase):
     def test_it_says_which_phases_ran_overclocked(self):
         text = " ".join(read("README.md").split())
         self.assertIn("**Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s memory). "
-                      "Phases G, H, M, I, J, K, N, P, Q and R ran at stock clocks. Do not compare rates across the "
+                      "Phases G, H, M, I, J, K, N, P, Q, R and S ran at stock clocks. Do not compare rates across the "
                       "two groups.", text)
 
     def test_every_anchor_the_readme_had_is_on_it(self):
-        self.assertEqual(len(OLD_ANCHORS), 40)
+        self.assertEqual(len(OLD_ANCHORS), 41)
         self.assertEqual([a for a in OLD_ANCHORS if a not in anchors(read("README.md"))], [])
 
     def test_the_layout_sends_each_old_anchor_to_a_file_that_has_it(self):
@@ -196,7 +197,7 @@ class TheRefusals(unittest.TestCase):
         self.addCleanup(patched.stop)
 
     def test_the_tree_as_it_stands_passes(self):
-        self.assertEqual(sorted(FP.facts()["on"]), ["1.43", "1.46"])
+        self.assertEqual(sorted(FP.facts()["on"]), ["1.43", "1.47"])
 
     def test_a_gain_over_all_tokens_as_large_as_the_averaged_one(self):
         with mock.patch.object(FP.SUM, "facts", lambda: dict(SUMMARY, q2="1.34")), self.assertRaises(SystemExit) as e:
@@ -251,16 +252,17 @@ class TheRefusals(unittest.TestCase):
     def test_a_page_that_no_longer_says_q_repeats_its_draws(self):
         self.refused("docs/phases/q.md", "repeat the", "do not repeat the", "docs/phases/q.md no longer says")
 
-    def test_a_phase_s_run_in_the_tree(self):
+    def test_a_third_run_of_phase_s_in_the_tree(self):
         real = Path.glob
 
-        def one_run(path, pattern, *args, **kwargs):
+        def one_more(path, pattern, *args, **kwargs):
+            found = real(path, pattern, *args, **kwargs)
             if path == ROOT and pattern == "results/s1_*":
-                return iter([ROOT / "results" / "s1_20990101_000000"])
-            return real(path, pattern, *args, **kwargs)
-        with mock.patch.object(Path, "glob", one_run), self.assertRaises(SystemExit) as e:
+                return iter([*found, ROOT / "results" / "s1_20990101_000000"])
+            return found
+        with mock.patch.object(Path, "glob", one_more), self.assertRaises(SystemExit) as e:
             FP.facts()
-        self.assertIn("Phase S is not registered and unrun", str(e.exception))
+        self.assertIn("Phase S's runs are not the two the page speaks of", str(e.exception))
 
     def test_another_count_of_prompts(self):
         self.refused("bench/prompts/h_prompts.jsonl", "\n", " ", "Phase H's prompts are not 100")
@@ -289,7 +291,7 @@ class TheRefusals(unittest.TestCase):
             return iter(found)
         with mock.patch.object(Path, "glob", one_more), self.assertRaises(SystemExit) as e:
             FP.facts()
-        self.assertIn("the graded runs are not those of N, P and R", str(e.exception))
+        self.assertIn("the graded runs are not those of N, P, R and S", str(e.exception))
 
     def test_an_answer_the_index_no_longer_gives(self):
         self.refused("docs/phases/README.md", "Depth 2 holds:", "Depth 2 does not hold:",

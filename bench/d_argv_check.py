@@ -13,6 +13,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --p1 ARM[,ARM...]
     python3 bench/d_argv_check.py --q1 ARM[,ARM...]
     python3 bench/d_argv_check.py --r1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --s1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -107,6 +108,17 @@ reads from the section; an old-file arm's whole argv must be its new-file twin's
 but for `-m`; the binary the build's server, every flag one the build's
 `llama-server --help` lists, and the server's environment beyond the runner's own
 empty.
+
+With --s1 (Phase S, run s1 and its load pilot) the arms must be
+analysis/s_predictions.py's sixteen, under BENCH_S_RUN=on with BENCH_P_RUN=on on
+Phase N's build, MODEL_TARGET and BENCH_ALT_MODEL both the new file. Each arm's
+flags after the binary, without `-m`, `--host` and `--port`, must be the argv
+Phase S's section states (`registered_s_argv`): Phase P's for the baseline and
+the depth-2 arm of its condition, and for its depth-1 and depth-3 arms the
+depth-2 arm's with `--spec-draft-n-max` 1 or 3. `-m` must be the new file, at the
+path bench/s_plan.py reads from the registration; the binary the build's server,
+every flag one the build's `llama-server --help` lists, and the server's
+environment beyond the runner's own empty.
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -237,6 +249,20 @@ def registered_r_argv(NP, PP, RP, text: str) -> dict:
         out[RP.arm("old1", cond)] = one
         out[RP.arm("new1", cond)] = list(one)
         out[RP.arm("new2", cond)] = p[RP.arm("new2", cond)]
+    return out
+
+
+def registered_s_argv(NP, PP, S, text: str) -> dict:
+    """{arm: its flags after the binary, without -m, --host and --port} for Phase S's sixteen arms: at each
+    condition the baseline and the depth-2 arm are Phase P's arms by name (`registered_p_argv`), and depths 1
+    and 3 run the depth-2 arm's with `--spec-draft-n-max` 1 or 3, its `--spec-draft-n-min 1` kept (Phase S's
+    section, "The build, the file and the server")."""
+    p = registered_p_argv(NP, PP, text)
+    out = {}
+    for c in S.CONDITIONS:
+        out[S.arm(0, c)] = p[S.arm(0, c)]
+        for d in S.DEPTHS:
+            out[S.arm(d, c)] = NP.depth_argv(p[S.arm(2, c)], d)
     return out
 
 
@@ -471,6 +497,72 @@ def main_r1(arms: list[str]) -> int:
     return 1 if bad else 0
 
 
+def main_s1(arms: list[str]) -> int:
+    runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
+    sys.path.insert(0, str(ROOT / "analysis"))
+    sys.path.insert(0, str(ROOT / "bench"))
+    import d_report as D  # noqa: E402
+    import n_builds as NB  # noqa: E402
+    import n_predictions as NP  # noqa: E402
+    import p_predictions as PP  # noqa: E402
+    import s_plan as SPL  # noqa: E402
+    import s_predictions as S  # noqa: E402
+    if sorted(arms) != sorted(S.ARMS):
+        print(f"--s1 checks Phase S's sixteen arms {list(S.ARMS)}, not {arms}")
+        return 1
+    if not (runner.S_RUN and runner.P_RUN and runner.N_BUILD and runner.STREAM and runner.PROMPT_SET_NAME == "h100"
+            and runner.MODEL_SUFFIX == NP.SUFFIX4 and not runner.MODEL2_SUFFIX and runner.BIN_SUFFIX == NB.SUFFIX):
+        print(f"--s1 checks Phase S's environment: BENCH_S_RUN=on, BENCH_P_RUN=on, BENCH_N_BUILD=on, "
+              f"BENCH_PROMPTS=h100, BENCH_STREAM=on, BENCH_BIN_SUFFIX={NB.SUFFIX}, BENCH_MODEL_SUFFIX={NP.SUFFIX4} "
+              f"and no second model")
+        return 1
+    try:
+        build = NB.read_record(runner.H_RECORD_SHA or None)
+        text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
+        registered = registered_s_argv(NP, PP, S, text)
+        want_file = str(ROOT / SPL.model_path(text))
+    except (NB.RecordError, SPL.Refused, ValueError) as e:
+        print(f"refused: {e}")
+        return 1
+    bad = 0
+    for arm in arms:
+        if runner.parse_arm(arm) is None:
+            bad += 1
+            print(f"{arm}: not an arm the runner knows")
+            continue
+        got = runner.arm_server_cmd(arm)
+        # after the CPU pinning's prefix: the build's server, then `-m` the new file
+        i = got.index(build["server"]) + 1 if build["server"] in got else 0
+        target = runner.arm_target(arm)
+        if not i or got[i:i + 2] != ["-m", target] or os.path.realpath(target) != os.path.realpath(want_file):
+            bad += 1
+            print(f"{arm}: the runner would start {got[:i + 2]}, not the build's server on {want_file}")
+        flags, k = [], i
+        while k < len(got):
+            if got[k] in ("-m", "--host", "--port"):
+                k += 2
+                continue
+            flags.append(got[k])
+            k += 1
+        if registered[arm] != flags:
+            bad += 1
+            print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase S's section states\n  "
+                  f"{registered[arm]}")
+        named = [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]
+        for p in NB.flag_problems(build, named):
+            bad += 1
+            print(f"{arm}: {p}")
+        extra = runner.arm_env_of(arm)
+        if extra:
+            bad += 1
+            print(f"{arm}: its server would get {extra} beyond the runner's environment, and Phase S's get nothing")
+    if runner.PORT != D.PORT:
+        bad += 1
+        print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")
+    print(f"{len(arms)} arms, {bad} differences")
+    return 1 if bad else 0
+
+
 def main_n1(arms: list[str]) -> int:
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
@@ -661,6 +753,10 @@ if __name__ == "__main__":
         if len(args) != 2:
             sys.exit("usage: python3 bench/d_argv_check.py --r1 ARM[,ARM...]")
         sys.exit(main_r1([a for a in args[1].split(",") if a]))
+    if args[:1] == ["--s1"]:
+        if len(args) != 2:
+            sys.exit("usage: python3 bench/d_argv_check.py --s1 ARM[,ARM...]")
+        sys.exit(main_s1([a for a in args[1].split(",") if a]))
     if args[:1] == ["--j1"]:
         if len(args) < 2 or args[1] not in J_CTXS:
             sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")

@@ -26,6 +26,7 @@ REPORTS = {
     "p": "analysis/p_report_p1_20261218_092059.md",
     "q": "analysis/q_report_q1_20261224_162816.md",
     "r": "analysis/r_report_r1_20261227_091754.md",
+    "s": "analysis/s_report_s1_20261229_032951.md",
 }
 NUM = r"([0-9]+\.[0-9]+)"
 
@@ -60,6 +61,16 @@ def r_row(cond: str) -> list:
         + one("r", r"^### Family E: each MTP arm over no speculation at its condition, ([0-9.]+) % two-sided")
 
 
+def s_row(cond: str) -> list:
+    """Phase S's family E: depth 2 over no speculation at a condition on its own 100 prompts, a judged row."""
+    text = read_report("s")
+    start = text.index("\n### Family E:")
+    table = text[start:text.index("\n### ", start + 1)]
+    return one("s", rf"^\| {cond} \| depth 2 over no speculation \| {NUM} \| {NUM} to {NUM} \| [^|]*\| [^|]*\| [^|]*\| "
+                    r"faster, by more than 1 % \|$", table) \
+        + one("s", r"^### Family E: each depth over no speculation at its condition, ([0-9.]+) % two-sided")
+
+
 def read() -> dict:
     d: dict = {}
     m_base = "baseline-pr33778-mtp1207"
@@ -75,6 +86,11 @@ def read() -> dict:
     d["t2"] = one("p", rf"^\| T2: [^|]*\| [^|]*\| \d+ \| {NUM} \| {NUM} to {NUM} \({NUM} %\)")
     for cond in ("off", "c2", "c4"):
         d[cond] = r_row(cond)
+    for key, cond in (("son", "on"), ("soff", "off"), ("s4", "c4")):
+        d[key] = s_row(cond)
+    # with two in flight Phase S kept too few sub-blocks to judge depth 2, so it has no row
+    one("s", r"^\| c2 \| depth 2 over no speculation \|.*\| not judged: 2 sub-blocks counted for both arms, fewer than "
+             r"(4) \|$")
     power: dict = {}
     for arm in ("no speculation", "depth 2"):
         power[arm] = {420: (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)}
@@ -169,11 +185,14 @@ HEAD_ROWS = [  # a group's title, or a row of it: label, key of read(), phase
     ("on upstream 4897f0762", "t2", "P"),
     ("prompts of 65,536 tokens", "j65", "J"),
     ("prompts of 113,664 tokens", "j113", "J"),
+    ("other prompts, up to 2,048 tokens", "son", "S"),
     ("One request at a time, thinking off", None, None),
     ("responses up to 2,048 tokens", "off", "R"),
+    ("other prompts, up to 2,048 tokens", "soff", "S"),
     ("Requests in flight, server full, thinking on", None, None),
     ("two in flight", "c2", "R"),
     ("four in flight", "c4", "R"),
+    ("four in flight, other prompts", "s4", "S"),
 ]
 
 
@@ -341,7 +360,8 @@ def tables(d: dict) -> str:
         v, lo, hi, level = d[key]
         out.append(f"| {group} | {label} | {phase} | {v:.4f} | {lo:.4f} to {hi:.4f} | {level:g} % |")
     out += ["", "Phase J compares each prompt over as many tokens as the shortest response to it had.",
-            "", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjr") + ".", "",
+            "Phase S's other prompts are 100 that were not used to choose the depth; with two in flight it did not judge depth 2.",
+            "", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjrs") + ".", "",
             "## Figure 2: draft depth (Phase M)", "",
             "| MTP layer | depth | ratio | 99 % interval |", "|---|---|---|---|"]
     for name, text in (("new", "2026-12-07"), ("old", "older")):
