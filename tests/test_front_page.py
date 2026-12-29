@@ -314,5 +314,30 @@ class TheRefusals(unittest.TestCase):
                      "Phase I's answer is not the one the page gives", call=lambda: FP.phase_tables(FP.facts()))
 
 
+class TheOneMachineStatements(unittest.TestCase):
+    """The pages say every measurement ran in one virtual machine; a committed run of the second host ends that."""
+
+    CLAIMS = (("README.md", "No other GPU, host or bare metal"),
+              ("docs/limitations.md", "Every measurement ran in a virtual machine"))
+
+    def stale(self, root: Path) -> list[str]:
+        if not any(root.glob("results/t1_*")):
+            return []
+        return [claim for f, claim in self.CLAIMS if claim in " ".join((root / f).read_text(encoding="utf-8").split())]
+
+    def test_no_page_says_one_virtual_machine_once_the_second_hosts_run_is_committed(self):
+        self.assertEqual(self.stale(ROOT), [])
+
+    def test_the_check_names_the_statements_it_would_find(self):
+        with tempfile.TemporaryDirectory(prefix="qwen4-front-") as d:
+            root = Path(d)
+            (root / "docs").mkdir()
+            for f, claim in self.CLAIMS:
+                (root / f).write_text(claim.replace(" ", "\n", 1) + ".\n", encoding="utf-8")
+            self.assertEqual(self.stale(root), [])
+            (root / "results" / "t1_20270101_000000").mkdir(parents=True)
+            self.assertEqual(self.stale(root), [claim for _, claim in self.CLAIMS])
+
+
 if __name__ == "__main__":
     unittest.main()
