@@ -66,6 +66,7 @@ class TheHeat(unittest.TestCase):
         self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q R S S".split()))
         hw, during, crash, hw_during, qwen36 = {}, {}, {}, 0, 0
         share = arm_below = single_below = 0.0
+        share_by_run: dict = {}
         by_run = {}
         for d in sorted((ROOT / "results").iterdir()):
             stem = d.name.split("_")[0]
@@ -123,10 +124,12 @@ class TheHeat(unittest.TestCase):
                 if hot:
                     cool = sum(mhz for v, mhz in inside if not v & 0x60) / (len(inside) - len(hot))
                     share = max(share, len(hot) / len(inside))
+                    share_by_run[d.name] = max(share_by_run.get(d.name, 0.0), len(hot) / len(inside))
                     arm_below = max(arm_below, 1 - sum(hot) / len(hot) / cool)
                     single_below = max(single_below, 1 - min(hot) / cool)
         self.assertEqual((h["hw"], h["during"], h["by_run"], h["hw_during"], h["n_qwen36"], h["crash"]),
                          (hw, during, by_run, hw_during, qwen36, crash))
+        self.assertEqual(h["share_by_run"].keys(), share_by_run.keys())
         for name, got in (("share", share), ("arm_below", arm_below), ("single_below", single_below)):
             self.assertAlmostEqual(h[name], got, places=9, msg=name)
 
@@ -134,7 +137,9 @@ class TheHeat(unittest.TestCase):
         h = self.heat()
         QR.heat_text(h, ("R",), ("S",))  # the counts as they are pass, so each change below is what stops it
         for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)},
-                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06}, {"crash": dict(h["crash"], D3=0)},
+                       {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06},
+                       {"share_by_run": dict(h["share_by_run"], r1_20261227_091754=0.055)},
+                       {"share_by_run": dict(h["share_by_run"], s1_20261229_032951=0.055)}, {"crash": dict(h["crash"], D3=0)},
                        {"during": dict(h["during"], R=1)}, {"during": dict(h["during"], S=0)},
                        {"dirs": dict(h["dirs"], S=h["dirs"]["S"][:1])}):
             with self.subTest(change=list(change)):

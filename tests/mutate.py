@@ -22030,6 +22030,10 @@ MUTATIONS += [
     ("ST17 the crash texts take a first run with a crash", 'analysis/k_results.py',
      'need(first["crashed"] == first["ub"] == 0 and', 'need(True or first["crashed"] == first["ub"] == 0 and',
      _SRT + 'test_a_crash_in_the_first_run_read_by_the_crash_texts'),
+    ('ST18 a comparison in flight may use another count of sub-blocks', _SRS,
+     'need(used == {4},', 'need(True or used == {4},', _SRT + 'test_a_comparison_in_flight_on_another_count'),
+    ("ST19 every run's flagged share may be as high as Phase S's first", 'analysis/q_results.py',
+     '(0.07 if run == first else 0.05)', '0.07', 'tests.test_q_results.TheHeat.test_the_words_stop_on_other_counts'),
 ]
 
 

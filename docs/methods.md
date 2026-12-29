@@ -39,6 +39,10 @@ them from a full clone into
 | R | `66026412e` 12-26 18:13:12 | `9f5d8d2d6` 12-27 04:45:12 | 12-27 09:17:54 | `a9f1aaa6d` 12-27 09:14:45 |
 | S | `548f92397` 12-28 00:28:03 | `4876efa97` 12-28 00:54:33 | 12-28 12:22:42 | `d8a6e1463` 12-28 06:23:06 |
 
+Phase S's row is its first run, which got no verdicts. The second, which the
+results are from, started 12-29 03:29:51 on `a3c7ddc`, which holds the note on
+why it ran again; that commit was merged after the run.
+
 Phase A's registration was revised after its pilot and before its run, so a
 change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.

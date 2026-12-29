@@ -170,7 +170,7 @@ def facts() -> dict:
     need(sorted(before) == ["c2", "c4", "off"] and all(abs(d[c][0] - float(before[c])) < 0.003 for c in before),
          "Phase R did not agree with Phase P within 0.003")
 
-    # Phase S: the draft depth on prompts no earlier run used. SR.facts() stops unless depth 2 is borne out with one
+    # Phase S: the draft depth on prompts not used to choose the depth. SR.facts() stops unless depth 2 is borne out with one
     # request at a time, shown not more than 2 % slower than depth 3 with thinking on alone, depth 3's estimate is the
     # higher with thinking off, and two and four in flight are not decided
     t = SR.facts()["table"]
@@ -349,7 +349,8 @@ def page(f: dict) -> str:
             f"{both('off', 'soff')} with it off; with the server full, {shown(two)} at two requests in flight and "
             f"{both('c4', 's4')} at four.")),
         para("Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no speculation within one",
-             "run, so two rows from different runs are not a test of one against the other. A rate is a response's",
+             "run, so two rows from different runs are not a test of one against the other. Rows marked \"other",
+             "prompts\" are Phase S's, on 100 prompts not used to choose the depth. A rate is a response's",
              "tokens over its decode time, prompt processing left out, and each prompt weighs the same. With",
              "requests in flight it is the whole server's rate while it was full, and its interval, which covers",
              "only variation between repeats of the same prompts, is narrow for that reason. Intervals are at",

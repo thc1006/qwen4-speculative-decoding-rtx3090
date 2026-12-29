@@ -20,9 +20,12 @@ and responses of up to 2,048 tokens.
 Intervals are 99.58 % against no speculation and 97.50 % between depths. With
 one request at a time they are over prompts, 99 with thinking on and 95 with
 it off: prompts with a response under 32 tokens are left out, as registered.
-In flight they are over sub-blocks. A response that fell into repetition (a
-collapse) in an MTP arm removes its sub-block from that arm's comparisons, and
-a comparison with fewer than 4 of its 8 sub-blocks left is not judged.
+In flight they are over sub-blocks. A collapse in an MTP arm removes its
+sub-block from that arm's comparisons, and a comparison with fewer than 4 of
+its 8 sub-blocks left is not judged; each comparison judged in flight had
+exactly 4. A collapse is a response that fell into repetition or, from depth
+2, one of at least 256 drafted tokens with 95 % or more accepted; every
+collapse counted here was a repetition.
 
 With one request at a time depth 2 holds on these prompts, with thinking on
 and off. Depth 1 was shown more than 2 % slower than depth 2. Against depth 3

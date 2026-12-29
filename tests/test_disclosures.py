@@ -437,7 +437,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         # CUDA and the architecture are read from the committed record, not from the script that wrote it
         self.assertEqual(re.findall(r"^nvcc: +Build cuda_(\d+\.\d+)\.", up, re.M), ["13.3"])
         self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=86 ", up)
-        self.assertIn("in Phases N, P, Q and R upstream [`4897f0762`]", row)
+        self.assertIn("in Phases N, P, Q, R and S upstream [`4897f0762`]", row)
         self.assertIn("with CUDA 13.3 for sm_86 as the record's nvcc and configuration lines give them |", row)
 
     def test_the_offsets_the_runs_up_to_f_record(self):

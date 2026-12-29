@@ -259,7 +259,9 @@ def heat_text(h: dict, later: tuple[str, ...] = (), later_flagged: tuple[str, ..
          "the flags before the crashes are not in the runs the words give")
     n = dict(flagged)["N"]
     need(h["n_qwen36"] > n / 2, "Phase N's flags were not mostly in Qwen3.6's arms")
-    need(h["share"] < 0.07 and 0 < h["arm_below"] <= h["single_below"] < 0.05,
+    first = DS.RUN_OF["S"]  # Phase S's first run, which got no verdicts, ran hotter than any other
+    need(all(v < (0.07 if run == first else 0.05) for run, v in h["share_by_run"].items())
+         and h["share"] == max(h["share_by_run"].values()) and 0 < h["arm_below"] <= h["single_below"] < 0.05,
          "the flagged samples are not a small part of each arm, at clocks within 5 % of the rest")
     up = lambda v: math.ceil(1000 * v) / 10  # a bound is rounded up
     first, *rest = flagged

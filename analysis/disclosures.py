@@ -832,10 +832,9 @@ def order_texts() -> dict[str, str]:
         f"author's machine, {min(gaps)} to {max(gaps)} seconds before each run: the GitHub repository was created "
         f"{mins} minutes after L1 started, and these registrations reached GitHub after their runs had begun.",
         f"From Phase {early[0]} on, each registration, with every change made to it before the run, was merged on "
-        "GitHub before the run started ([the order](#the-order-of-registrations-and-runs)).",
-        "Phase S ran twice, and the order gives its first run.",
-        "The note on why it ran again was committed before the rerun, which ran on the commit that holds it, and was "
-        "merged on GitHub after it.")
+        "GitHub before the run started ([the order](#the-order-of-registrations-and-runs)), with one exception:",
+        "Phase S ran twice, and the note on why, added to PREREGISTRATION.md before the second run, was merged after",
+        "that run, which ran on the commit that holds the note. The order gives Phase S's first run.")
     tab = ["| phase | registration first committed | last change before the run | run started | first GitHub merge "
            "holding the last change |", "|---|---|---|---|---|"]
     for r in rows_:
@@ -849,6 +848,9 @@ def order_texts() -> dict[str, str]:
             "`analysis/disclosures.py --record` reads them from a full clone into "
             "[`docs/registration_order.json`](docs/registration_order.json)):"),
         "\n".join(tab),
+        para(f"Phase S's row is its first run, which got no verdicts. The second, which the results are from, started "
+             f"{_stamp(S_RUN).strftime('%m-%d %H:%M:%S')} on `{s_git[S_RUN].group(1)}`, which holds the note on why "
+             "it ran again; that commit was merged after the run."),
         para("Phase A's registration was revised after its pilot and before its run, so a change made before a "
              "run can still follow what a pilot showed; each addendum, revision and erratum in PREREGISTRATION.md "
              "carries its date in its heading.")])
@@ -2174,6 +2176,7 @@ def heat(until: str | None = None) -> dict:
     hw: dict = {}
     during: dict = {}
     by_run: dict = {}
+    share_by_run: dict = {}
     crash: dict = {}
     hw_during = 0
     qwen36 = 0
@@ -2238,12 +2241,13 @@ def heat(until: str | None = None) -> dict:
             if hot:
                 cool = statistics.mean(sm[i] for i in of_arm if not bits[i] & 0x60)
                 share = max(share, len(hot) / len(of_arm))
+                share_by_run[d.name] = max(share_by_run.get(d.name, 0.0), len(hot) / len(of_arm))
                 arm_below = max(arm_below, 1 - statistics.mean(hot) / cool)
                 single_below = max(single_below, 1 - min(hot) / cool)
         if phase == "N":
             qwen36 = sum(bool(bits[i] & 0x20) for arm, of_arm in seen.items() if "qwen36" in arm for i in of_arm)
     return {"runs": runs, "dirs": dirs, "hw": hw, "during": during, "by_run": by_run, "hw_during": hw_during,
-            "n_qwen36": qwen36, "share": share, "arm_below": arm_below, "single_below": single_below, "crash": crash}
+            "n_qwen36": qwen36, "share": share, "share_by_run": share_by_run, "arm_below": arm_below, "single_below": single_below, "crash": crash}
 
 
 # ---- context checkpoints: llama-server's host copies of the recurrent state ------------------

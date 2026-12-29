@@ -164,6 +164,10 @@ class TheRefusals(unittest.TestCase):
     def test_a_decision_in_flight(self):
         self.refused("a decision at c2", "- no decision: the README keeps its setting", "- the rule gives depth 2")
 
+    def test_a_comparison_in_flight_on_another_count(self):
+        self.refused("not every comparison judged in flight used 4", "4 sub-blocks (without 1, 2, 5, 7",
+                     "5 sub-blocks (without 1, 2, 5, 7")
+
     def test_a_collapse_counted_without_speculation(self):
         row = re.search(r"^\| c2 \| baseline-u4897f07-mtp1207-c2 \|.*\| listed \|$",
                         S.REPORT.read_text(encoding="utf-8"), re.M).group(0)

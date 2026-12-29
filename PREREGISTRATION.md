@@ -9712,14 +9712,15 @@ comparisons not judged.
 
 Family E's intervals are two-sided 99.58 %; L's and U's two-sided 97.50 %,
 whose ends are the one-sided 98.75 % bounds. With one request in flight they
-are over 99 prompts with thinking on and 95 with it off, 1 and 5 left out. In
-flight, 32 counted collapses, on 5 prompts, removed sub-blocks, and the arm
-without speculation collapsed on 3 of those prompts too (8 collapses, listed).
-With the removed sub-blocks kept in (described, not judged), depth 1 over
-depth 2 is 0.9536 and 0.9336, and depth 2 over depth 3 1.0479 and 1.0044, at
-two and four in flight. Numbers in flight other than one, two and four, and
-thinking off with more than one request in flight, were not measured. No
-setting changes.
+are over 99 prompts with thinking on and 95 with it off, 1 and 5 left out.
+Each comparison judged in flight used 4 of its 8 sub-blocks, the fewest the
+rule allows. In flight, 32 counted collapses, on 5 prompts, removed
+sub-blocks, and the arm without speculation collapsed on 3 of those prompts
+too (8 collapses, listed). With the removed sub-blocks kept in (described, not
+judged), depth 1 over depth 2 is 0.9536 and 0.9336, and depth 2 over depth 3
+1.0479 and 1.0044, at two and four in flight. Numbers in flight other than
+one, two and four, and thinking off with more than one request in flight, were
+not measured. No setting changes.
 
 **Activity.** `ACTIVITY.txt` records no tool call in the run's measured
 window, no subagent, and 2 SSH logins of the operator's account, at 08:52 and

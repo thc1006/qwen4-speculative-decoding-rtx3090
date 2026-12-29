@@ -23,10 +23,10 @@ on the author's machine, 1 to 261 seconds before each run: the GitHub
 repository was created 12 minutes after L1 started, and these registrations
 reached GitHub after their runs had begun. From Phase D on, each registration,
 with every change made to it before the run, was merged on GitHub before the
-run started ([the order](methods.md#the-order-of-registrations-and-runs)). Phase S ran
-twice, and the order gives its first run. The note on why it ran again was
-committed before the rerun, which ran on the commit that holds it, and was
-merged on GitHub after it.
+run started ([the order](methods.md#the-order-of-registrations-and-runs)), with one
+exception: Phase S ran twice, and the note on why, added to PREREGISTRATION.md
+before the second run, was merged after that run, which ran on the commit that
+holds the note. The order gives Phase S's first run.
 
 **Phases L1 to F ran with the card overclocked.** A service on this host adds
 100 MHz to the graphics clock and 800 MT/s to the memory transfer rate at

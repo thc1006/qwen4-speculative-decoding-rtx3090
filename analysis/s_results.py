@@ -28,6 +28,7 @@ import disclosures as DS  # noqa: E402
 from k_results import para  # noqa: E402
 from r_results import cells, clock, one, section  # noqa: E402
 import layout as LY
+import p_predictions as PP  # noqa: E402
 
 need = DS.need
 RUN = ROOT / "results" / DS.S_RUN
@@ -143,6 +144,9 @@ def facts() -> dict:
          and all(r[6] == "listed" and r[4] == "repeat" for r in base), "the collapses in flight")
     prompts = {r[3] for r in hit}
     f["collapses"] = (len(hit), len(prompts), len(prompts & {r[3] for r in base}), len(base))
+    used = {int(one(r"^(\d) sub-blocks", f["table"][c, k][4]).group(1))
+            for c in ("c2", "c4") for k in COMPARISONS if judged(f["table"][c, k])}
+    need(used == {4}, "not every comparison judged in flight used 4 of its 8 sub-blocks")
     need(f["collapses"][2] > 0, "the arm without speculation repeated none of those prompts")
 
     predictions = [x for x in section(rep, "## Predictions").splitlines() if x.startswith("- ")]
@@ -310,9 +314,11 @@ def texts() -> dict[str, str]:
         table(f),
         para(
             f"Family E's intervals are two-sided {f['level_e']} %; L's and U's two-sided {f['level_l']} %, whose ends",
-            "are the one-sided 98.75 % bounds. With one request in flight they are over 99 prompts with thinking on",
-            f"and 95 with it off, {f['left_out']['on']} and {f['left_out']['off']} left out. In flight, {hits} counted "
-            f"collapses, on {prompts} prompts, removed sub-blocks,",
+            "are the one-sided 98.75 % bounds. With one request in flight they are over "
+            f"{100 - f['left_out']['on']} prompts with thinking on",
+            f"and {100 - f['left_out']['off']} with it off, {f['left_out']['on']} and {f['left_out']['off']} left out. "
+            "Each comparison judged in flight used 4 of its 8 sub-blocks, the fewest",
+            f"the rule allows. In flight, {hits} counted collapses, on {prompts} prompts, removed sub-blocks,",
             f"and the arm without speculation collapsed on {shared} of those prompts too ({listed_} collapses, listed).",
             f"With the removed sub-blocks kept in (described, not judged), depth 1 over depth 2 is {l2} and {l4}, and",
             f"depth 2 over depth 3 {u2} and {u4}, at two and four in flight. Numbers in flight other than one, two and",
@@ -335,10 +341,14 @@ def texts() -> dict[str, str]:
         table(f),
         para(
             f"Intervals are {f['level_e']} % against no speculation and {f['level_l']} % between depths. With one",
-            "request at a time they are over prompts, 99 with thinking on and 95 with it off: prompts with a response",
-            "under 32 tokens are left out, as registered. In flight they are over sub-blocks. A response that fell",
-            "into repetition (a collapse) in an MTP arm removes its sub-block from that arm's comparisons, and a",
-            "comparison with fewer than 4 of its 8 sub-blocks left is not judged."),
+            f"request at a time they are over prompts, {100 - f['left_out']['on']} with thinking on and "
+            f"{100 - f['left_out']['off']} with it off: prompts",
+            "with a response under 32 tokens are left out, as registered. In flight they are over sub-blocks. A",
+            "collapse in an MTP arm removes its sub-block from that arm's comparisons, and a comparison with fewer",
+            "than 4 of its 8 sub-blocks left is not judged; each comparison judged in flight had exactly 4. A collapse",
+            "is a response that fell into repetition or, from depth 2, one of at least "
+            f"{PP.ACC_MIN_DRAFTED} drafted tokens with {PP.ACC_COLLAPSE * 100:.0f} % or more",
+            "accepted; every collapse counted here was a repetition."),
         para(
             "With one request at a time depth 2 holds on these prompts, with thinking on and off. Depth 1 was shown",
             "more than 2 % slower than depth 2. Against depth 3 the test asks whether depth 2 is more than 2 % slower,",

@@ -360,7 +360,7 @@ def tables(d: dict) -> str:
         v, lo, hi, level = d[key]
         out.append(f"| {group} | {label} | {phase} | {v:.4f} | {lo:.4f} to {hi:.4f} | {level:g} % |")
     out += ["", "Phase J compares each prompt over as many tokens as the shortest response to it had.",
-            "Phase S's other prompts are 100 that no earlier run used; with two in flight it did not judge depth 2.",
+            "Phase S's other prompts are 100 that were not used to choose the depth; with two in flight it did not judge depth 2.",
             "", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjrs") + ".", "",
             "## Figure 2: draft depth (Phase M)", "",
             "| MTP layer | depth | ratio | 99 % interval |", "|---|---|---|---|"]

@@ -38,11 +38,12 @@ fast as without speculation, averaged over prompts.**
 
 Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no
 speculation within one run, so two rows from different runs are not a test of
-one against the other. A rate is a response's tokens over its decode time,
-prompt processing left out, and each prompt weighs the same. With requests in
-flight it is the whole server's rate while it was full, and its interval,
-which covers only variation between repeats of the same prompts, is narrow for
-that reason. Intervals are at 98.33 to 99.58 %. See [the
+one against the other. Rows marked "other prompts" are Phase S's, on 100
+prompts not used to choose the depth. A rate is a response's tokens over its
+decode time, prompt processing left out, and each prompt weighs the same. With
+requests in flight it is the whole server's rate while it was full, and its
+interval, which covers only variation between repeats of the same prompts, is
+narrow for that reason. Intervals are at 98.33 to 99.58 %. See [the
 numbers](docs/figures/numbers.md) and [the findings in
 full](docs/findings.md).
 

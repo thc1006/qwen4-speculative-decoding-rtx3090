@@ -21,7 +21,7 @@ differ, and they are corrected within one question of one phase only.
 | Requests in flight, server full, thinking on | four in flight, other prompts | S | 1.1795 | 1.1600 to 1.1993 | 99.58 % |
 
 Phase J compares each prompt over as many tokens as the shortest response to it had.
-Phase S's other prompts are 100 that no earlier run used; with two in flight it did not judge depth 2.
+Phase S's other prompts are 100 that were not used to choose the depth; with two in flight it did not judge depth 2.
 
 Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md), [`analysis/q_report_q1_20261224_162816.md`](../../analysis/q_report_q1_20261224_162816.md), [`analysis/i_report_i1_20261212_075103.md`](../../analysis/i_report_i1_20261212_075103.md), [`analysis/p_report_p1_20261218_092059.md`](../../analysis/p_report_p1_20261218_092059.md), [`analysis/j_report_j1_20261213_055404.md`](../../analysis/j_report_j1_20261213_055404.md), [`analysis/r_report_r1_20261227_091754.md`](../../analysis/r_report_r1_20261227_091754.md), [`analysis/s_report_s1_20261229_032951.md`](../../analysis/s_report_s1_20261229_032951.md).
 
