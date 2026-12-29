@@ -426,8 +426,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         self.assertEqual(set(DS.r_settings().values()), {"new file, depth 2"})
         self.assertIn("below 65,536 tokens; Phase R chose it for thinking off and for two and four requests in "
                       "flight. [A](", text)
-        self.assertIn("with depth 2 for one request at a time with thinking on, and Phase R for thinking off and two "
-                      "and four requests in flight. |", text)
+        self.assertIn("depth 1 was chosen. Later phases replaced it with depth 2. |", text)
         quote = re.findall(r'its description puts q8_0 at "([^"]+)"', text)
         self.assertEqual(quote, i682["quotes"])
         # the host table's llama.cpp row names Phase N's commit and the CUDA its record gives

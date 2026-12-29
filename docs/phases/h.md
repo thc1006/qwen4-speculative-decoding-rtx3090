@@ -33,8 +33,7 @@ depth 2's lower bound was above 1.01 on both, so the rule fixed before the
 run picks depth 2. Phase A, on MT-Bench's 40 first turns with the clock
 offsets, chose depth 1: its estimate was 0.965 and its upper bound 0.983,
 just above 0.98. Here, on 100 prompts, the stock build's estimate was 0.9543
-and its upper bound 0.9667: the estimate is lower, and with 100 prompts in
-place of 40 the bound lies closer to it. By kind of prompt (geometric means
+and its upper bound 0.9667. By kind of prompt (geometric means
 of per-request ratios, described, not judged), depth 1 was below depth 2 on seven of ten kinds on
 the stock build and on nine on the #33778 build, most on code and maths.
 

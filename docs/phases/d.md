@@ -23,14 +23,15 @@ so do not compare its rates with those of Phases G and later.
 | MTP depth 2, one and four requests in flight | slower at eight only | 1.304, 1.139 |
 
 The rates are decode rates, except in the last row, which is the server's
-total rate while kept full, prompt processing included. No small Qwen4
-exists, so the draft model is Qwen3.5-0.8B. `ngram-mod` drafted 1,757 tokens
-over 118,181 steps and `ngram-map-k4v` 1,704 over 134,455: MT-Bench's first
-turns gave these settings few matches, so this says nothing about code editing
-or other repetitive text. Depth 7's 0.876 lay inside the
-0.82 to 0.91 predicted from Phase A. At eight requests in flight, MTP at
-depths 1 and 2 crashed in three blocks each, so under the crash rule they have
-no ratio.
+total rate while kept full, prompt processing included. The four settings that
+were slower on Qwen3.6, `ngram-cache`, `ngram-mod`, MTP at depth 8 and the
+draft model, were each shown slower here too. No small Qwen4 exists, so the draft
+model is Qwen3.5-0.8B. `ngram-mod` drafted 1,757 tokens over 118,181 steps and
+`ngram-map-k4v` 1,704 over 134,455: MT-Bench's first turns gave these settings
+few matches, so this says nothing about code editing or other repetitive text.
+Depth 7's 0.876 lay inside the 0.82 to 0.91 predicted from Phase A. At eight
+requests in flight, MTP at depths 1 and 2 crashed in three blocks each, so
+under the crash rule they have no ratio.
 [Verdicts and caveats](../../PREREGISTRATION.md#phase-d-results-2026-12-07),
 [D1](../../analysis/d_report_d1_20261206_191559.md),
 [D2](../../analysis/d_report_d2_20261206_230950.md),

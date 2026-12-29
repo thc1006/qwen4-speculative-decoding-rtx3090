@@ -506,15 +506,18 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"weighted by tokens, the gains over no speculation are {span(3)[0]} to {span(1)[1]} (unregistered).",
         f"Weighted by tokens, probabilistic drafts ran at {m['prob'][0]} times the rate of greedy ones at depth 2",
         f"and {m['prob'][1]} at depth 3 (unregistered). Against depth 2 with greedy drafts, the rule's comparison,",
-        "only probabilistic drafts at depth 2 are above the 2 % margin weighted by tokens, a point estimate with no",
-        "registered test; the rule was read per prompt. The arms' responses differ: MTP's text was no speculation's at no more than",
-        f"{max(same)} of the 100 prompts in any arm (unregistered), and no response was graded; {empty[2]} of the",
-        f"{empty[1]} gave no answer, all 2,048 tokens spent thinking. The table's arms,",
-        "and the no-speculation arm they are compared with, sent seed 42 with every prompt, so their blocks repeat",
-        "the same draws: the intervals cover timing and prompts, not another seed. Each prompt came after the same",
-        "prompt in every block, so every MTP arm's accepted drafts and rate, and any arm's",
-        "text that depends on the request before, are for the file's order of prompts; the probe's test of that",
-        "effect was uninformative by its own rule."))
+        "only probabilistic drafts at depth 2 are above the 2 % margin weighted by tokens. That is a point estimate",
+        "with no registered test, and the rule was read per prompt."))
+    sec.append(para(
+        "The arms' responses differ: MTP's text was no speculation's at no more than",
+        f"{max(same)} of the 100 prompts in any arm (unregistered), and no response was graded. {empty[2]} of the",
+        f"{empty[1]} responses gave no answer, all 2,048 tokens spent thinking."))
+    sec.append(para(
+        "The table's arms, and the no-speculation arm they are compared with, sent seed 42 with every prompt,",
+        "so their blocks repeat the same draws: the intervals cover timing and prompts, not another seed. Every",
+        "block sent the prompts in the file's order, so the MTP arms' accepted drafts and rates, and any arm's",
+        "text that depends on the request before, are for that order. The probe's test of that effect was",
+        "uninformative by its own rule."))
     sec.append(para(
         f"MTP made prompt processing longer at every prompt: {min(mtp_ms):.1f} to {max(mtp_ms):.1f} ms against",
         f"{m['prompt_ms']['no speculation']}, median (unregistered). Depth 2's gain ran from {m['range'][0]} to",

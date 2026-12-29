@@ -48,11 +48,10 @@ change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.
 
 Each of the 19 llama-server runs' manifests records the harness commit it ran
-from and `dirty: True`. The flag is `git status --porcelain` not empty, which
-a file git does not track sets as much as a changed one, so it does not by
-itself say a tracked file differed; in 19 of the 19 the runner's recorded
-sha256 is that of `bench/retest_runner.py` at the recorded commit (in the
-record above).
+from and `dirty: True`. The flag only says that `git status --porcelain`
+printed something, which an untracked file also does. In 19 of the 19, the
+runner's recorded sha256 is that of `bench/retest_runner.py` at the recorded
+commit (in the record above).
 
 **Server.** L1, L2, L3 and B used llama-bench. In the other phases each
 setting ran its own llama-server, pinned to vCPUs 0 to 7 with 8 threads, every
