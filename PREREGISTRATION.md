@@ -9783,7 +9783,7 @@ Registered before any Phase T load pilot or run. On the second host, before this
 - the boot service started again, an NVIDIA or CUDA package installed, upgraded or removed, or a reboot;
 - a file at `/var/tmp/qwen4t-stop`, which anyone on the host may make to ask the run to stop.
 
-The rule on others' use asks for both at once because a server reading its model in barely uses the card: in a rehearsal of this harness, NVML's reading then gave another process, the desktop's shell in a reproduction, up to 42 % of the card, and the server less than 10 %.
+The rule on others' use asks for both at once because a server reading its model in barely uses the card: in rehearsals of this harness, NVML's reading then gave another process, the desktop's shell in a reproduction, up to 63 % of the card while the server showed less than 10 %.
 
 **The operator.** From the driver's start to `RUN_COMPLETE`, or, for a run that ends without it, to the driver's exit, the operator's machine opens no SSH connection to the second host. Before the report first prints a run's report, the operator's session logs are read for this, and what they show is written to `ACTIVITY.txt` with one line `SSH connections to the second host from the driver's start to its end: N`; unless N is 0 it is a breach, written to `STOPPED.txt` too, and the report computes no verdict and scores no prediction.
 

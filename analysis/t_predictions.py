@@ -237,8 +237,8 @@ def section() -> str:
         "- the boot service started again, an NVIDIA or CUDA package installed, upgraded or removed, or a reboot;\n"
         f"- a file at `{STOP_FILE}`, which anyone on the host may make to ask the run to stop.\n\n"
         f"The rule on others' use asks for both at once because a server reading its model in barely uses the card: "
-        "in a rehearsal of this harness, NVML's reading then gave another process, the desktop's shell in a "
-        f"reproduction, up to 42 % of the card, and the server less than {OTHER_UTIL} %.")
+        "in rehearsals of this harness, NVML's reading then gave another process, the desktop's shell in a "
+        f"reproduction, up to 63 % of the card while the server showed less than {OTHER_UTIL} %.")
     p.append(
         "**The operator.** From the driver's start to `RUN_COMPLETE`, or, for a run that ends without it, to the "
         "driver's exit, the operator's machine opens no SSH connection to the second host. Before the report first "
