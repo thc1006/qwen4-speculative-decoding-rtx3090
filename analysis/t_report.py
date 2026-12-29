@@ -605,9 +605,12 @@ def host_lines(run_dir: Path) -> list[str]:
         if v:
             body.append(f"- {what}, under load: median {statistics.median(v):g}, {min(g[key] for g in load):g} to "
                         f"{max(v):g}")
-    other = [u for s in samples if (u := (s["gpu"].get("proc_use") or {}).get("other", 0)) >= T.OTHER_UTIL]
+    other = [(u, s["gpu"]) for s in samples
+             if (u := (s["gpu"].get("proc_use") or {}).get("other", 0)) >= T.OTHER_UTIL]
+    under = sum(g["util"] >= T.LOAD_UTIL and any(p["ours"] for p in g["procs"]) for _, g in other)
     body.append(f"- samples in which a process not of the run used {T.OTHER_UTIL} % or more of the card: {len(other)}"
-                + (f", the most {max(other)} %" if other else ""))
+                + (f", the most {max(u for u, _ in other)} %, {under} of them under load with a server of the run"
+                   if other else ""))
     c = t_watch.check(run_dir / "watch.jsonl", None) if samples else None
     if c and c.cpu_windows:
         body.append(f"- other processes' cores over {T.CPU_WINDOW_S} s windows: median "

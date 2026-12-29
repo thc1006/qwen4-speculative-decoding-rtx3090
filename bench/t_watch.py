@@ -220,19 +220,22 @@ class Checker:
             other = min(g["used_mib"]) - sum(ours)
             if other > T.OTHER_GPU_MIB:
                 broke("memory", f"{other} MiB of the card's memory held by none of the run's servers at {at}")
+        # under load: with a server of the run on the card and utilisation from which a sample is under load
+        loaded = g["util"] >= T.LOAD_UTIL and bool(ours)
         use = g.get("proc_use") or {}
         self.own_use += use.get("ours", 0) >= T.LOAD_UTIL
-        if use.get("other", 0) >= T.OTHER_UTIL:
+        # not while a server reads its model in, when NVML has given part of the reading to the desktop's shell
+        if loaded and use.get("other", 0) >= T.OTHER_UTIL:
             self.other_use.append(s["t"])
         while self.other_use and s["t"] - self.other_use[0] >= T.CPU_WINDOW_S:
             self.other_use.popleft()
         if len(self.other_use) > T.OTHER_UTIL_SAMPLES:
             broke("use", f"processes not of the run used {T.OTHER_UTIL} % or more of the card in {len(self.other_use)} "
-                         f"samples of the {T.CPU_WINDOW_S} s before {at}")
+                         f"samples under load of the {T.CPU_WINDOW_S} s before {at}")
         if s["swap_kb"] > 0:
             broke("swap", f"{s['swap_kb']} kB of the run in swap at {at}")
         # under load with a server of the run on the card: between arm-runs the desktop's redraws do not count
-        if g["util"] >= T.LOAD_UTIL and ours:
+        if loaded:
             self.loaded += 1
             self.other_clock += g["mem_mhz"] != T.MEMORY_CLOCK_MHZ
             if self.loaded >= CLOCK_MIN_LOADED and self.other_clock > T.CLOCK_STOP_SHARE * self.loaded:

@@ -660,6 +660,22 @@ class ThePreflight(unittest.TestCase):
         self.refused("the kernel log is not readable", answers={"-n": "-- No entries --\n"})
 
 
+class TheHostLines(unittest.TestCase):
+    def test_anothers_use_says_how_much_of_it_was_under_load(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        def at(t, util, other, procs=None):
+            gpu = {"util": util, "proc_use": {"ours": 0, "other": other}}
+            if procs is not None:
+                gpu["procs"] = procs
+            return TD.sample(float(t), gpu=gpu)
+        samples = [at(1, T.LOAD_UTIL, 20), at(2, T.LOAD_UTIL - 1, 30), at(3, 90, 20, []),
+                   at(4, 90, T.OTHER_UTIL - 1)]
+        (d / "watch.jsonl").write_text("".join(json.dumps(x) + "\n" for x in samples), encoding="utf-8")
+        self.assertIn("used 10 % or more of the card: 3, the most 30 %, 1 of them under load with a server of the run",
+                      "\n".join(R.host_lines(d)))
+
+
 class TheCommandLine(unittest.TestCase):
     def test_the_retries_it_prints_and_its_refusals(self):
         run = clean()

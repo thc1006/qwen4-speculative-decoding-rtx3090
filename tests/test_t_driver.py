@@ -137,18 +137,20 @@ class Fn:
 
 class TheCard(unittest.TestCase):
     def test_each_processs_use_since_the_last_reading(self):
+        def use(card):
+            try:
+                return card.process_use()
+            except k_nvml.NvmlError as e:
+                self.fail(f"a reading of samples, or of none, raised: {e}")
         lib = Fn(use=[(7, 93, 0, 0, 100), (8, 0, 40, 0, 200), (9, 5, 0, 4294967295, 200), (0, 90, 0, 0, 300)])
         c = t_watch.Card(lib)
-        self.assertEqual(c.process_use(), [], "samples from before the card was opened are not read")
+        self.assertEqual(use(c), [], "samples from before the card was opened are not read")
         c.stamp = 50
-        self.assertEqual(c.process_use(), [(7, 93), (8, 40), (9, 5)])
-        self.assertEqual((c.stamp, c.process_use()), (200, []))
+        self.assertEqual(use(c), [(7, 93), (8, 40), (9, 5)])
+        self.assertEqual((c.stamp, use(c)), (200, []))
         lib.use.append((7, 30, 0, 0, 400))
-        self.assertEqual(c.process_use(), [(7, 30)])
-        try:
-            self.assertEqual(t_watch.Card(Fn()).process_use(), [])
-        except k_nvml.NvmlError as e:
-            self.fail(f"an idle card read as an error: {e}")
+        self.assertEqual(use(c), [(7, 30)])
+        self.assertEqual(use(t_watch.Card(Fn())), [], "an idle card gives no sample")
         with self.assertRaises(k_nvml.NvmlError):
             t_watch.Card(Fn(use_rc=3)).process_use()
 
@@ -284,6 +286,12 @@ class TheRules(unittest.TestCase):
         later = [at(i) for i in range(5, 65)] + [at(65, other=99)]
         self.assertEqual(broken(*five, *later), [], "the first five have left the window")
         self.assertEqual(broken(*[at(i, other=T.OTHER_UTIL - 1) for i in range(20)]), [])
+
+        def seen(t, **gpu):                       # another's use alone: a server still loading, or none
+            return sample(float(t), gpu=dict({"proc_use": {"ours": 0, "other": 99}}, **gpu))
+        self.assertEqual(broken(*[seen(i, util=T.LOAD_UTIL - 1) for i in range(20)]), [])
+        self.assertEqual(broken(*[seen(i, procs=[], used_mib=[300, 300]) for i in range(20)]), [])
+        self.assertEqual(broken(*[seen(i, util=T.LOAD_UTIL) for i in range(T.OTHER_UTIL_SAMPLES + 1)]), ["use"])
         c = t_watch.Checker(None)
         c.feed(at(0, ours=T.LOAD_UTIL - 1))
         c.feed(at(1, ours=T.LOAD_UTIL))
