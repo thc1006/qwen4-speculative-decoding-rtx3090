@@ -220,10 +220,9 @@ def section() -> str:
         "driver stops the run at the first sample that shows any of these, and the report computes no verdict and "
         "scores no prediction from a run whose records show one:\n\n"
         "- a compute process on the card that is not one of the run's;\n"
-        f"- more than {OTHER_UTIL_SAMPLES} samples in any {CPU_WINDOW_S} s, among those with utilisation of "
-        f"{LOAD_UTIL} % or more and a server of the run on the card, in which a process not of the run, a "
-        f"desktop program among them, used {OTHER_UTIL} % or more of the card's shader, encoder or decoder time, "
-        "by NVML's per-process reading;\n"
+        f"- more than {OTHER_UTIL_SAMPLES} samples in any {CPU_WINDOW_S} s in which a server of the run and a "
+        f"process not of the run, a desktop program among them, each used {OTHER_UTIL} % or more of the card's "
+        "shader, encoder or decoder time, by NVML's per-process reading;\n"
         f"- more than {OTHER_GPU_MIB:,} MiB of the card's memory held by none of the run's servers, the driver's own "
         f"reservation ({RESERVED_MIB} MiB there) not counted, or a server's share of it unreadable;\n"
         f"- processor time outside the run's processes, averaged over any {CPU_WINDOW_S} s, more than "
@@ -237,9 +236,9 @@ def section() -> str:
         f"- the card's sampler silent for more than {GAP_S} s, or the boot service or `dpkg.log` unreadable;\n"
         "- the boot service started again, an NVIDIA or CUDA package installed, upgraded or removed, or a reboot;\n"
         f"- a file at `{STOP_FILE}`, which anyone on the host may make to ask the run to stop.\n\n"
-        f"The rule on others' use leaves samples below {LOAD_UTIL} % out because, in a rehearsal of this harness, while a "
-        "server read its model in, NVML's reading gave the desktop's shell up to 18 % of the card at a utilisation "
-        "below 20 %.")
+        f"The rule on others' use asks for both at once because a server reading its model in barely uses the card: "
+        "in a rehearsal of this harness, NVML's reading then gave another process, the desktop's shell in a "
+        f"reproduction, up to 42 % of the card, and the server less than {OTHER_UTIL} %.")
     p.append(
         "**The operator.** From the driver's start to `RUN_COMPLETE`, or, for a run that ends without it, to the "
         "driver's exit, the operator's machine opens no SSH connection to the second host. Before the report first "

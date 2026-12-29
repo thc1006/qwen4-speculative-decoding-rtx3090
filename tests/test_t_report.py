@@ -661,19 +661,15 @@ class ThePreflight(unittest.TestCase):
 
 
 class TheHostLines(unittest.TestCase):
-    def test_anothers_use_says_how_much_of_it_was_under_load(self):
+    def test_anothers_use_says_how_often_a_server_used_the_card_too(self):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d)
-        def at(t, util, other, procs=None):
-            gpu = {"util": util, "proc_use": {"ours": 0, "other": other}}
-            if procs is not None:
-                gpu["procs"] = procs
-            return TD.sample(float(t), gpu=gpu)
-        samples = [at(1, T.LOAD_UTIL, 20), at(2, T.LOAD_UTIL - 1, 30), at(3, 90, 20, []),
-                   at(4, 90, T.OTHER_UTIL - 1)]
+        samples = [TD.sample(float(t), gpu={"proc_use": {"ours": ours, "other": other}})
+                   for t, (ours, other) in enumerate([(T.OTHER_UTIL, 20), (T.OTHER_UTIL - 1, 30), (0, 20),
+                                                      (90, T.OTHER_UTIL - 1)])]
         (d / "watch.jsonl").write_text("".join(json.dumps(x) + "\n" for x in samples), encoding="utf-8")
-        self.assertIn("used 10 % or more of the card: 3, the most 30 %, 1 of them under load with a server of the run",
-                      "\n".join(R.host_lines(d)))
+        self.assertIn("used 10 % or more of the card: 3, the most 30 %, 1 of them while a server of the run used "
+                      "10 % or more too", "\n".join(R.host_lines(d)))
 
 
 class TheCommandLine(unittest.TestCase):

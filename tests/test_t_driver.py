@@ -287,11 +287,10 @@ class TheRules(unittest.TestCase):
         self.assertEqual(broken(*five, *later), [], "the first five have left the window")
         self.assertEqual(broken(*[at(i, other=T.OTHER_UTIL - 1) for i in range(20)]), [])
 
-        def seen(t, **gpu):                       # another's use alone: a server still loading, or none
-            return sample(float(t), gpu=dict({"proc_use": {"ours": 0, "other": 99}}, **gpu))
-        self.assertEqual(broken(*[seen(i, util=T.LOAD_UTIL - 1) for i in range(20)]), [])
-        self.assertEqual(broken(*[seen(i, procs=[], used_mib=[300, 300]) for i in range(20)]), [])
-        self.assertEqual(broken(*[seen(i, util=T.LOAD_UTIL) for i in range(T.OTHER_UTIL_SAMPLES + 1)]), ["use"])
+        self.assertEqual(broken(*[at(i, ours=T.OTHER_UTIL - 1, other=99) for i in range(20)]), [],
+                         "a server reading its model in")
+        six = [at(i, ours=T.OTHER_UTIL, other=T.OTHER_UTIL) for i in range(T.OTHER_UTIL_SAMPLES + 1)]
+        self.assertEqual(broken(*six), ["use"])
         c = t_watch.Checker(None)
         c.feed(at(0, ours=T.LOAD_UTIL - 1))
         c.feed(at(1, ours=T.LOAD_UTIL))
