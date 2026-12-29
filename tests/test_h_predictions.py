@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 import h_more as HM  # noqa: E402
 import h_predictions as HP  # noqa: E402
+import layout as LY  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 OUTPUT = ROOT / "analysis" / "h_predictions_output.md"
 PROVENANCE = ROOT / "docs" / "builds" / "a274a3948-pr33778.PROVENANCE.txt"
@@ -92,10 +94,10 @@ def described_part() -> str:
 
 
 def readme_h_section(text: str) -> str:
-    """The README's Phase H subsection: from `### H: ` to the next heading of level 2 or 3."""
-    start = text.index("\n### H: ")
-    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
-    return text[start:min(ends)]
+    """Phase H's section on its page: from `# H: ` to the next heading of level 1 or 2."""
+    start = text.index("\n# H: ")
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n# ", start + 1)) if i > 0]
+    return text[start:min(ends)] if ends else text[start:]
 
 
 class TheOutput(unittest.TestCase):
@@ -469,18 +471,18 @@ class TheRegistration(unittest.TestCase):
         reg, readme = (t.strip("\n") for t in reg.split("## Text for README.md, Phase H section"))
         # the section after its heading, character for character
         self.assertEqual(described_part().split("\n", 2)[2].strip("\n"), reg)
-        # the README's paragraph, character for character, once, inside its Phase H section
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
-        section = readme_h_section(text)
+        # the paragraph, character for character but for its link's path, once, on Phase H's page
+        section = readme_h_section("\n" + DOC.read(DOC.H_MORE))
         self.assertTrue(readme.startswith("Two limits were described after the results."))
         paras = [p for p in section.split("\n\n") if p.startswith("Two limits were described")]
-        self.assertEqual(paras, [readme])
-        self.assertEqual(text.count("Two limits were described after the results."), 1)
+        self.assertEqual(paras, [LY.relink(readme, DOC.H_MORE)])
+        self.assertEqual(DOC.h_more_paragraph(), LY.relink(readme, DOC.H_MORE))
+        self.assertEqual(DOC.everywhere().count("Two limits were described after the results."), 1)
 
     def test_the_readme_section_stops_at_the_next_subsection(self):
-        text = "x\n### G: g\n\ng\n### H: h\n\nin H\n### I: i\n\nin I\n## Next\n\nlast\n"
-        self.assertEqual(readme_h_section(text), "\n### H: h\n\nin H")
-        self.assertEqual(readme_h_section(text.replace("### I: i\n\nin I\n", "")), "\n### H: h\n\nin H")
+        text = "x\n# G: g\n\ng\n# H: h\n\nin H\n# I: i\n\nin I\n## Next\n\nlast\n"
+        self.assertEqual(readme_h_section(text), "\n# H: h\n\nin H")
+        self.assertEqual(readme_h_section(text.replace("# I: i\n\nin I\n", "")), "\n# H: h\n\nin H")
 
     def test_h_mores_capped_subset_is_the_reports(self):
         # the script computes the results section's subset figures on its own

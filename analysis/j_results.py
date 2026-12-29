@@ -1,7 +1,7 @@
 """Phase J's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase J results" subsection, the README's
-Phase J section and every other README part that names Phase J, and
+Prints PREREGISTRATION.md's "### Phase J results" subsection, Phase J's
+page under docs/phases/ and every other part of the documents that names Phase J, and
 docs/xid_findings.md's Phase J paragraph, from three sources: the run's
 committed report (analysis/j_report_<run>.md, which analysis/j_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -13,7 +13,7 @@ shape assumes a direction, an order or a verdict, the script checks the figures
 against it and stops when they do not fit, rather than print a sentence the
 data do not support.
 
-The README parts that say what later phases use for requests of 65,536 tokens
+The parts that say what later phases use for requests of 65,536 tokens
 or more (Phase G's finding, its row and its setting, and Phase H's setting),
 and what the results do not cover of sessions and long prompts, name Phase J
 with the earlier phases; this script prints them. The parts that list the
@@ -40,15 +40,15 @@ import disclosures as DS
 import i_results as IR
 import j_report as JR
 import m_results as MR
+import layout as LY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-13"
 RESULTS = "### Phase J results, "
-README_HEADING = "### J: the old file at depth 1 against the new file at long context"
+README_HEADING = "# J: the old file at depth 1 against the new file at long context"
 ANCHOR = "#j-the-old-file-at-depth-1-against-the-new-file-at-long-context"
 G_ANCHOR = "#g-mtp-at-long-context"
 M_ANCHOR = "#m-the-mtp-head-of-2026-12-07"
-I_ANCHOR = "#i-mtp-depth-on-responses-of-up-to-2048-tokens"
 M_REPORT = ROOT / "analysis" / "m_report_m1_20261210_164550.md"
 I_REPORT = ROOT / "analysis" / "i_report_i1_20261212_075103.md"
 I_RUN = ROOT / "results" / "i1_20261212_075103"
@@ -735,18 +735,20 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         return vs_base + vs_old + [", ".join(f["tps"][a])]
     table = "\n".join(
         [f"| setting | against no speculation, {mid_s} ({lv_pc} %) | against no speculation, {top_s} ({lv_pc} %) | the "
-         f"old file at depth 1 against it, {mid_s} ({lv_q1} %) | the old file at depth 1 against it, {top_s} "
+         f"old file at depth 1 over this setting, {mid_s} ({lv_q1} %) | the old file at depth 1 over this setting, {top_s} "
          f"({lv_q1} %) | tokens a step, pooled, {mid_s} and {top_s} |", "|---|---|---|---|---|---|"]
         + [f"| {label} | " + " | ".join(cells(a)) + " |" for a, label in ROWS])
     direct, _ = DS.m_old1_new2()
     sec = [
         README_HEADING,
-        para("Phase G kept MTP at depth 1 for requests of 65,536 tokens or more, and Phase M kept these requests "
-             "on the old file, because on short prompts the new MTP head was shown slower than the old at depth 1, "
+        para("The new file holds Qwen's MTP layer of 2026-12-07 and the old file the earlier one "
+             f"([M]({M_ANCHOR})).",
+             "Phase G kept MTP at depth 1 for requests of 65,536 tokens or more, and Phase M kept these requests "
+             "on the old file, because on short prompts the new file was shown slower than the old at depth 1, "
              f"at {mf['head1']} of its rate.",
              f"On short prompts the old file at depth 1 had run at {DS.f4(direct)} of the new file at depth 2, the "
-             f"two compared directly ({g['short']} as each file's ratio to its own baseline; "
-             f"[erratum](PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-{DS.ERRATA_DATE})).",
+             "two compared directly "
+             f"([erratum](PREREGISTRATION.md#erratum-to-phase-j-tokens-a-step-and-09081-{DS.ERRATA_DATE})).",
              f"Phase J ran Phase G's eight documents at {mid_s} and {top_s} tokens on the #33778 build with Phase G's "
              "server and requests: no speculation, the old file at depth 1 and the new file at depths 1, 2 and 3, "
              f"one request at a time, with thinking on and responses of up to 512 tokens, in {WORDS[r['blocks']]} "
@@ -763,19 +765,14 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"both lengths, their {lv_pc} % intervals above 1.01; the new file at depth 1 against no speculation and "
              "the tokens a step are described, not judged."),
         para(lead, DS.r_moved(),
-             f"The old file at depth 1's one-sided upper bounds against depth 2 were {listed([q1[(N2, lv)]['hi'] for lv in LV])} at "
-             f"{mid_s} and {top_s} tokens, and against depth 3 {listed([q1[(N3, lv)]['hi'] for lv in LV])}, each "
-             f"below {bound}.",
              untested,
-             "Taking each candidate at its smaller gain over the old file at depth 1, depth 3's was the higher and "
-             "depth 2's within 2 % of it, so the form gave depth 2."),
+             "Taking each at its smaller gain over the old file at depth 1, depth 2 was within 2 % of depth 3, so "
+             "Phase A's form gave depth 2."),
         para(pcrash.group(0), measured),
         para(q2_line,
              f"On Phase M's short prompts the new head at depth 1 had been shown slower, at {mf['head1']}; here it "
              f"ran at {listed([q2[lv]['ratio'] for lv in LV])} of the old head's rate ({lv_q2} %: "
-             f"{listed([q2[lv]['lo'] + ' to ' + q2[lv]['hi'] for lv in LV])}).",
-             "The depth-1 settings that remained after it, thinking off and requests in flight, stayed on the old "
-             "file at depth 1 until Phase R; this run did not measure them."),
+             f"{listed([q2[lv]['lo'] + ' to ' + q2[lv]['hi'] for lv in LV])})."),
         para(f"Described, not judged: the new file at depth 2 ran at {listed(pair(N2, BASE, 'positive'))} of no "
              f"speculation at {mid_s} and {top_s} tokens, against {mf['pos2']} on Phase M's short prompts, and at "
              f"depth 3 at {listed(pair(N3, BASE, 'positive'))}.",
@@ -787,11 +784,11 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{span([f['pp'][a][0] for a in mtp])} and {span([f['pp'][a][1] for a in mtp])} s with MTP, and in "
              f"decode windows the card drew {listed(base_w)} W without speculation and {min(mtp_w)} to "
              f"{max(mtp_w)} W with it."),
-        para(f"Predictions {listed(hits)} hit.",
-             f"Prediction 3 missed because {WORDS[len(miss)]} of its {WORDS[len(p3)]} figures lay outside their "
-             "ranges, each on the side of the new file at depths 2 and 3, which ran faster against no speculation, "
-             "and the old file at depth 1 slower against them, than the five scenarios gave; the scenarios take the "
-             "change with the prompt's length from Phase G's run of the old file on the stock build.",
+        para(f"Predictions {listed(hits)} held.",
+             f"Prediction 3 missed: {WORDS[len(miss)]} of its {WORDS[len(p3)]} figures were out of range, the new "
+             "file at depths 2 and 3 running faster against no speculation, and the old file at depth 1 slower "
+             "against them, than the five scenarios gave; the scenarios take the change with the prompt's length "
+             "from Phase G's run of the old file on the stock build.",
              f"There, over whole responses, depth 2 fell from {gf[MID]} at {mid_s} tokens to {gf[top]} at {top_s}; "
              f"here, over whole responses, the new file at depth 2 fell from {wh[MID]} to {wh[top]} (described, not "
              "judged)."),
@@ -799,17 +796,15 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-j-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
     ]
-    out["README.md, the Phase J section"] = "\n\n".join(sec)
+    out["docs/phases/j.md, the Phase J section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase J without Phase K; those that list both, the clocks,
     # the status, the crashes, the card's row and what the results do not cover of clocks and prompts,
     # are analysis/k_results.py's
-    out["README.md, Phase G's finding"] = para(
+    out["docs/findings.md, Phase G's finding"] = para(
         "**MTP's decode gain was not shown to change on prompts of up to 113,664 tokens.**",
         "At 65,536 and 113,664 tokens, decoding ran 1.32 and 1.31 times as fast as without speculation at depth 1, "
         "and 1.39 and 1.36 at depth 2; at 1,024, 1.32 and 1.41.",
-        f"Depth 1 stayed for requests of 65,536 tokens or more until Phase J moved them to depth {JR.DEPTH[N2]} on "
-        "Qwen's MTP weights of 2026-12-07.",
         "Counting prompt processing, which MTP made 1.09 to 1.10 times as long, a request of 65,536 or 113,664 "
         "tokens with a response of at most 512 tokens took longer per generated token with MTP than without, on "
         f"average. Measured at stock clocks. [G]({G_ANCHOR})", initial="- ", indent="  ")
@@ -817,55 +812,47 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     mid, top = sorted(e2e)
     e2e_mid, e2e_top = e2e[mid], e2e[top]
     need(e2e_mid[1] > e2e_mid[0] and e2e_top[1] > e2e_top[0], "the new file at depth 2 is not slower end to end")
-    out["README.md, what it found"] = para(
-        "**At 65,536 and 113,664 tokens the new MTP weights at depth 2 beat the old ones at depth 1, and requests of "
-        "65,536 tokens or more move to them.**",
-        "On Phase G's eight documents, each response read over its first k tokens, the fewest any streamed arm "
-        f"generated for that prompt, decoding ran {listed(pair(N2, BASE, 'positive'))} times as fast as without "
-        f"speculation with the new file at depth 2 and {listed(pair(O1, BASE, 'positive'))} with the old file at "
-        f"depth 1, which ran at {listed(pair(O1, N2, 'question 1'))} of the new file at depth 2 and was shown more "
-        "than 2 % slower than it at both lengths, and than depth 3.",
-        "Phase A's form on point estimates, not tested, chose depth 2 over depth 3.",
+    out["docs/findings.md, what it found"] = para(
+        "**At 65,536 and 113,664 tokens the new MTP layer at depth 2 beat the old one at depth 1, and requests of "
+        "65,536 tokens or more move to it.**",
+        "On Phase G's eight documents, reading the same number of tokens from every setting for each prompt, the "
+        f"new file at depth 2 decoded {listed(pair(N2, BASE, 'positive'))} times as fast as without speculation and "
+        f"the old file at depth 1 {listed(pair(O1, BASE, 'positive'))} times.",
+        f"The old file at depth 1 ran at {listed(pair(O1, N2, 'question 1'))} of the new file at depth 2 and was "
+        "shown more than 2 % slower than it, and than depth 3, at both lengths.",
+        "Depth 2 was taken over depth 3 on the estimates alone, without a test.",
         "At depth 1 the new head was not shown faster or slower than the old one at either length.",
-        f"Requests of 65,536 tokens or more now use the new file at depth {JR.DEPTH[N2]}; thinking off and two and "
-        "four requests in flight stayed on the old file at depth 1 until Phase R.",
         "With the prompt cache off and responses of at most 512 tokens, these requests still took longer end to "
         f"end with MTP, {e2e_mid[1]:.2f} against {e2e_mid[0]:.2f} s at {mid:,} tokens and {e2e_top[1]:.2f} against "
         f"{e2e_top[0]:.2f} s at {top:,}. Measured at stock clocks. [J]({ANCHOR})",
         initial="- ", indent="  ")
-    out["README.md, Phase G's row"] = (
+    out["docs/phases/README.md, Phase G's row"] = (
         f"| [G]({G_ANCHOR}) | Does MTP's gain change with the length of the prompt? | Not shown to. At 113,664 tokens "
         "MTP decoded 1.31 times as fast as no speculation at depth 1 and 1.36 at depth 2; depth 1 stayed for requests "
         "of 65,536 tokens or more until Phase J. |")
-    out["README.md, the row of phases"] = (
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [J]({ANCHOR}) | Should requests of 65,536 tokens or more move from the old file at depth 1 to the new "
         f"file at depth 2 or 3? | Yes, to the new file at depth {JR.DEPTH[N2]}: the old file at depth 1 was shown "
-        f"more than 2 % slower than depths 2 and 3 at {mid_s} and {top_s} tokens; Phase A's form, untested, gave "
-        "depth 2. |")
-    out["README.md, Phase G's setting"] = para(
+        f"more than 2 % slower than depths 2 and 3 at {mid_s} and {top_s} tokens. Depth {JR.DEPTH[N2]} was taken "
+        "over depth 3 on the estimates alone, without a test. |")
+    out["docs/phases/g.md, Phase G's setting"] = para(
         "Depth 2's estimate was above depth 1's at every length, 1.0650 times at 1,024 and 1.0408 at 113,664.",
-        "The rule fixed before the run keeps depth 1 for requests of 65,536 tokens or more.",
-        "Depth 1's lower bounds there, 1.2886 and 1.2687, were above the 1.01 the rule needs.",
-        "Depth 1 was shown more than 2 % slower than depth 2 at 65,536 only, and the switch to depth 2 needs both "
-        "lengths.",
+        "By the rule fixed before the run, depth 1 stayed for requests of 65,536 tokens or more.",
+        "Its lower bounds there, 1.2886 and 1.2687, were above the 1.01 the rule needs, and the rule moves to "
+        "depth 2 only if depth 1 is shown more than 2 % slower than it at both lengths.",
+        "That happened at 65,536 only.",
         "At 65,536 tokens and above, neither depth 1 nor no speculation crashed, 0 of 96 requests each.",
-        f"Phase J, on Qwen's MTP weights of 2026-12-07, moved these requests to depth {JR.DEPTH[N2]} ([J]({ANCHOR})).")
-    out["README.md, Phase H's setting"] = para(
+        f"Phase J, with Qwen's MTP layer of 2026-12-07, moved these requests to depth {JR.DEPTH[N2]} ([J]({ANCHOR})).")
+    out["docs/phases/h.md, Phase H's setting"] = para(
         "Later phases use the #33778 build at depth 2 for one request at a time, with thinking on, on prompts below "
         "65,536 tokens.",
-        "Requests of 65,536 tokens or more kept Phase G's depth 1 until Phase J, and phases with thinking off or "
-        "requests in flight kept depth 1, as Phase E decided, until Phase R; those depths were chosen on the stock "
-        "build, and before Phase R no phase had run thinking off or requests in flight at depth 1 on a build with "
-        "#33778.",
-        f"Phase M kept depth {mf['setting']} and moved it to Qwen's MTP weights of 2026-12-07; the depth-1 settings "
-        f"stayed on the earlier ones ([M]({M_ANCHOR})).",
-        f"Phase I kept depth 2 with responses of up to 2,048 tokens ([I]({I_ANCHOR})).",
-        f"Phase J moved requests of 65,536 tokens or more to depth {JR.DEPTH[N2]} on Qwen's MTP weights of "
-        f"2026-12-07; thinking off and requests in flight stayed at depth 1 on the earlier ones ([J]({ANCHOR})).",
+        "Requests of 65,536 tokens or more kept Phase G's depth 1, and phases with thinking off or requests in "
+        "flight kept depth 1, as Phase E decided; those depths were chosen on the stock build.",
+        moved(),
         DS.r_moved(),
         DS.later_build_sentence())
     tw, rw = t2_repeat(), r_repeat()
-    out["README.md, not covered: sessions"] = para(
+    out["docs/limitations.md, not covered: sessions"] = para(
         "Each phase's comparisons ran in one session. Phase A was repeated whole, as A2, a day later; Phase P's "
         f"T2 ran Phase N's Qwen4 comparison at depth 2 again {WORDS_J[tw['days']]} days later, on the same build, "
         f"file and {tw['prompts']} prompts (T2 is read over {tw['t2_prompts']} of them), in a square with "
@@ -878,7 +865,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "runs of them, on another build, and Phase J's long-context figures beside Phase M's on short prompts.",
         initial="- ",
         indent="  ")
-    out["README.md, not covered: long prompts"] = para(
+    out["docs/limitations.md, not covered: long prompts"] = para(
         "Long prompts only in Phases G and J: four novels and four sets of llama.cpp source files, up to 113,659 "
         "tokens, with an f16 K/V cache, MTP at depths 1 and 2 in Phase G and, in Phase J, the old file at depth 1 "
         "and the new file at depths 1 to 3. Phase B filled the cache to 131,072 tokens with llama-bench's random "
@@ -889,10 +876,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"documents at {mid_s} and {top_s} tokens, had no crash in its load pilot ({tm['pilot_requests']} requests) or its run ({total} "
         f"requests), and the kernel logs of both hold no Xid line (PREREGISTRATION.md, \"Phase J results, {DATE}\").",
         f"Its one prompt with a partial piece of 150 to 340 tokens, {pdoc} at {plv:,} "
-        f"({listed([str(x) for x in ppiece])} tokens), had {tm['piece_requests']} requests in the run, all answered.",
-        "As with Phases G, H, M and I, this does not show that the offsets caused the earlier crashes: no arm of "
-        "Phase J ran with the offsets.")
-    return out
+        f"({listed([str(x) for x in ppiece])} tokens), had {tm['piece_requests']} requests in the run, all answered.")
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

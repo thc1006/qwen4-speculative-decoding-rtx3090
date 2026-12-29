@@ -31,6 +31,7 @@ import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
 import p_results as PRS  # noqa: E402
 import summary as SUM  # noqa: E402
+from tests import documents as DOC  # noqa: E402
 
 RESULTS = PRS.RESULTS
 RUN = ROOT / "results" / "p1_20261218_092059"
@@ -39,7 +40,9 @@ FIRST_PILOT = ROOT / PRS.FIRST_PILOT
 REPORT = ROOT / "analysis" / "p_report_p1_20261218_092059.md"
 CHAIN = ROOT / PRS.CHAIN
 N_RUN = ROOT / "results" / "n1_20261216_103002"
-README_ANCHOR = f"({PRS.ANCHOR})"
+PAGE, FOUND, INDEX = "docs/phases/p.md", "docs/findings.md", "docs/phases/README.md"
+FOUND_LINK = f"(phases/p.md{PRS.ANCHOR})"
+INDEX_LINK = f"(p.md{PRS.ANCHOR})"
 DECIMAL = re.compile(r"(?<![\w.])\d+\.\d+(?!\w|\.\w)")
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 B1, M1, B0, M0 = PRS.B1, PRS.M1, PRS.B0, PRS.M0
@@ -52,7 +55,12 @@ def prereg() -> str:
 
 
 def readme() -> str:
-    return (ROOT / "README.md").read_bytes().decode("utf-8")
+    """The front page and every document, one after another."""
+    return DOC.everywhere()
+
+
+def page() -> str:
+    return "\n" + DOC.read(PAGE)
 
 
 def report() -> str:
@@ -83,9 +91,10 @@ def joined(text: str) -> str:
 
 
 def readme_p_section(text: str) -> str:
+    """Phase P's section on its page: from its heading to the next heading of level 1 or 2."""
     start = text.index("\n" + PRS.README_HEADING)
-    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n### ", start + 1)) if i > 0]
-    return text[start:min(ends)]
+    ends = [i for i in (text.find("\n## ", start + 1), text.find("\n# ", start + 1)) if i > 0]
+    return text[start:min(ends)] if ends else text[start:]
 
 
 def records() -> dict:
@@ -168,12 +177,11 @@ def known() -> set:
 
 
 def readme_committed() -> str:
-    text = readme()
-    row = [x for x in text.splitlines() if x.startswith(f"| [P]{README_ANCHOR} |")]
-    found = text[text.index("\n## What it found"):text.index("\n## Phases")]
-    bullet = [b for b in found.split("\n- ") if f"[P]{README_ANCHOR}" in b]
+    row = [x for x in DOC.read(INDEX).splitlines() if x.startswith(f"| [P]{INDEX_LINK} |")]
+    text = DOC.read(FOUND)
+    bullet = [b for b in text[text.index("\n## What it found"):].split("\n- ") if f"[P]{FOUND_LINK}" in b]
     assert len(row) == 1 and len(bullet) == 1, (row, bullet)
-    return "\n".join([readme_p_section(text), row[0], bullet[0]])
+    return "\n".join([readme_p_section(page()), row[0], bullet[0]])
 
 
 def texts() -> dict:
@@ -426,7 +434,7 @@ class TheResults(unittest.TestCase):
 
     def test_the_marked_sentences_are_exactly_these(self):
         res = results_part()
-        got = self.marked(res[:res.index(PRS.DEVIATIONS)]) + self.marked(readme_p_section(readme()))
+        got = self.marked(res[:res.index(PRS.DEVIATIONS)]) + self.marked(readme_p_section(page()))
         self.assertEqual(got, self.MARKED)
 
     def test_every_sentence_that_gives_a_computed_figure_is_marked(self):
@@ -459,7 +467,7 @@ class TheResults(unittest.TestCase):
                     self.assertFalse("enforced" in clause and re.search(r"\b128\b|each arm-run|every arm-run", clause))
 
     def test_no_host_name_address_or_scratch_path(self):
-        text = results_part() + "\n".join(v for k, v in texts().items() if k.startswith("README.md, "))
+        text = results_part() + "\n".join(v for k, v in texts().items() if k.split(", ", 1)[0] in DOC.DOCS)
         self.assertIsNone(re.search(r"debian|\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|/tmp/|/home/", text))
 
 
@@ -583,13 +591,13 @@ class TheReadme(unittest.TestCase):
 
     def test_the_section_fits_78_columns_and_the_row_names_its_anchor(self):
         t = texts()
-        for line in t["README.md, the Phase P section"].splitlines():
+        for line in DOC.as_written(t["docs/phases/p.md, the Phase P section"], PAGE).splitlines():
             self.assertLessEqual(len(line), 78)
-        self.assertTrue(t["README.md, the row of phases"].startswith(f"| [P]{README_ANCHOR} |"))
-        self.assertIn(f"[P]{README_ANCHOR}", t["README.md, what it found"])
+        self.assertTrue(t["docs/phases/README.md, the row of phases"].startswith(f"| [P]{INDEX_LINK} |"))
+        self.assertIn(f"[P]{FOUND_LINK}", t["docs/findings.md, what it found"])
 
     def test_the_row_says_what_the_decision_says(self):
-        row = [x for x in readme().splitlines() if x.startswith(f"| [P]{README_ANCHOR} |")][0]
+        row = [x for x in DOC.read(INDEX).splitlines() if x.startswith(f"| [P]{INDEX_LINK} |")][0]
         self.assertIn("The new file at depth 2 on Phase N's build; no setting changes.", row)
 
 
@@ -607,46 +615,49 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(results_part(), "\n" + texts()["PREREGISTRATION.md, the results"] + "\n")
 
     def test_the_readme_section_is_the_scripts(self):
-        self.assertEqual(readme_p_section(readme()), "\n" + texts()["README.md, the Phase P section"] + "\n")
+        # the page is the printed section and nothing else
+        self.assertEqual(DOC.read(PAGE), texts()["docs/phases/p.md, the Phase P section"] + "\n")
+        self.assertEqual(readme_p_section(page()), page())
 
     def test_the_paragraph_on_its_limits_keeps_the_settings_that_stand(self):
         # the paragraph the residuals' deviations and the README audit both wrote to ends on both: the link to the
         # deviations and the settings then for thinking off and requests in flight, which Phase P did not run and
         # Phase R moved later
-        paras = [x for x in readme_p_section(readme()).split("\n\n") if x.startswith("These are statements about")]
+        paras = [x for x in readme_p_section(page()).split("\n\n") if x.startswith("These are statements about")]
         self.assertEqual(len(paras), 1)
         para_ = " ".join(paras[0].split())
         self.assertIn("list each. No setting changed with this phase: the settings then for thinking off and requests "
                       "in flight, the old file at depth 1, were not run here. Phase R later moved thinking off, and two "
                       "and four requests in flight, to the new file at depth 2 "
-                      "([report](analysis/r_report_r1_20261227_091754.md)).", para_)
+                      "([report](../../analysis/r_report_r1_20261227_091754.md)).", para_)
 
     def test_each_part_stands_where_it_belongs(self):
         import q_results as QR
-        text, t, nt = readme(), texts(), NRS.texts(N_RUN)
+        t, nt = texts(), NRS.texts(N_RUN)
         qt = QR.texts(ROOT / "results" / "q1_20261224_162816")
-        rt = RRS.texts()
-        self.assertEqual(text.count(nt["README.md, the row of phases"] + "\n" + t["README.md, the row of phases"]
-                                    + "\n" + qt["README.md, the row of phases, Phase Q"] + "\n"
-                                    + rt["README.md, the row of phases, Phase R"] + "\n\n"), 1)
-        self.assertEqual(text.count(nt["README.md, what it found"] + "\n" + t["README.md, what it found"] + "\n- "), 1)
-        self.assertEqual(text.count(nt["README.md, the Phase N section"] + "\n\n" + t["README.md, the Phase P section"]
-                                    + "\n\n" + qt["README.md, the Phase Q section"] + "\n\n"
-                                    + rt["README.md, the Phase R section"] + "\n\n## The crashes\n"), 1)
+        self.assertEqual(DOC.read(INDEX).count(nt["docs/phases/README.md, the row of phases"] + "\n"
+                                               + t["docs/phases/README.md, the row of phases"] + "\n"
+                                               + qt["docs/phases/README.md, the row of phases, Phase Q"] + "\n"
+                                               + RRS.texts()["docs/phases/README.md, the row of phases, Phase R"] + "\n"), 1)
+        self.assertEqual(DOC.read(FOUND).count(nt["docs/findings.md, what it found"] + "\n"
+                                               + t["docs/findings.md, what it found"] + "\n- "), 1)
         self.assertEqual(len(t), 4)
 
     def test_no_other_readme_part_names_phase_p(self):
-        text = readme()
+        text = DOC.docs_and_licence()
         # analysis/k_results.py's parts that count Phase P's requests at stock clocks and its arms with thinking
-        # off, the status line, and analysis/j_results.py's sessions, which name Phase P's T2, are held by their own tests
+        # off, the status line, analysis/j_results.py's sessions, which name Phase P's T2, and Phase R's parts,
+        # which compare with Phase P, are held by their own tests
         import j_results as JRS
         import k_results as KRS
+        import r_results as RRS
         kt, jt = KRS.texts(ROOT / "results" / "k1_20261214_155230"), JRS.texts(ROOT / "results" / "j1_20261213_055404")
-        for block in (list(texts().values()) + list(DS.texts().values()) + list(SUM.texts().values()) + list(RRS.texts().values())
-                      + [kt["README.md, the crashes"], kt["README.md, not covered: prompts"], kt["README.md, the status"],
-                         jt["README.md, not covered: sessions"]]):
+        for block in (list(texts().values()) + list(DS.texts().values()) + list(SUM.texts().values())
+                      + list(RRS.texts().values())
+                      + [kt["docs/crashes.md, the crashes"], kt["docs/limitations.md, not covered: prompts"],
+                         kt["docs/findings.md, the status"], jt["docs/limitations.md, not covered: sessions"]]):
             text = text.replace(block, "")
-        for marker in ("Phase P", "[P](", "(#p-", "p1_2026", "pload_2026", "think0", "2026-12-18"):
+        for marker in ("Phase P", "[P](", "(#p-", "(p.md", "/p.md", "p1_2026", "pload_2026", "think0", "2026-12-18"):
             with self.subTest(marker=marker):
                 self.assertNotIn(marker, text)
 
@@ -1071,7 +1082,7 @@ class TheDeviations(unittest.TestCase):
         self.assertEqual(PRS.DEVIATIONS_ANCHOR, "PREREGISTRATION.md#" + re.sub(
             r"[^a-z0-9 -]", "", PRS.DEVIATIONS[5:].lower()).replace(" ", "-"))
         self.assertEqual(prereg().count("\n" + PRS.DEVIATIONS + "\n"), 1)
-        self.assertIn(f"[the deviations]({PRS.DEVIATIONS_ANCHOR}) list each", joined(readme_committed()))
+        self.assertIn(f"[the deviations](../../{PRS.DEVIATIONS_ANCHOR}) list each", joined(readme_committed()))
 
     def test_the_commits_named_are_the_historys(self):
         def first(path, text):
@@ -1181,8 +1192,8 @@ class TheRecord(unittest.TestCase):
     def test_the_readme_lists_the_report_to_recompute(self):
         self.assertIn(("analysis/p_report_p1_20261218_092059.md", "analysis/p_report.py results/p1_20261218_092059"),
                       DS.REPORTS)
-        self.assertIn("| [`p_report_p1_20261218_092059.md`](analysis/p_report_p1_20261218_092059.md) | "
-                      "`python3 analysis/p_report.py results/p1_20261218_092059` |", readme())
+        self.assertIn("| [`p_report_p1_20261218_092059.md`](../analysis/p_report_p1_20261218_092059.md) | "
+                      "`python3 analysis/p_report.py results/p1_20261218_092059` |", DOC.read("docs/reproduce.md"))
 
 
 if __name__ == "__main__":

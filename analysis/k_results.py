@@ -1,7 +1,7 @@
 """Phase K's results as the documents state them.
 
-Prints PREREGISTRATION.md's "### Phase K results" subsection, the README's
-Phase K section and every other README part that names Phase K, and
+Prints PREREGISTRATION.md's "### Phase K results" subsection, Phase K's
+page under docs/phases/ and every other part of the documents that names Phase K, and
 docs/xid_findings.md's Phase K paragraph, from three sources: the run's
 committed report (analysis/k_report_<run>.md, which analysis/k_report.py
 reproduces byte for byte from the run's directory), the run's own files, and
@@ -13,7 +13,7 @@ direction, an order or a verdict, the script checks the figures against it and
 stops when they do not fit, rather than print a sentence the data do not
 support.
 
-The README parts that list the phases run at stock clocks, their crashes, the
+The parts that list the phases run at stock clocks, their crashes, the
 card's row and what the results do not cover name Phase K with the earlier
 phases; this script prints them. analysis/j_results.py prints the parts that
 name Phase J without Phase K, analysis/i_results.py those that name Phase I
@@ -42,11 +42,12 @@ import disclosures as DS
 import j_results as JRS
 import k2_predictions as K2
 import k_report as KR
+import layout as LY
 
 ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-15"
 RESULTS = "### Phase K results, "
-README_HEADING = "### K: the power limit, decode rate and board energy"
+README_HEADING = "# K: the power limit, decode rate and board energy"
 ANCHOR = "#k-the-power-limit-decode-rate-and-board-energy"
 PIECES = ROOT / "analysis" / "h_prompts_pieces.md"
 WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten",
@@ -753,10 +754,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"Phase K ran no speculation and MTP at depths 1, 2 and 3, on the new file and the #33778 build, at "
              f"limits of {limits_w}: Phase H's 100 prompts, one request at a time, thinking on, responses of up to "
              f"512 tokens, in {WORDS[r['blocks']]} blocks, four at each limit.",
-             "It read the decode rate and the board's energy per generated token, the energy of each arm's 100 "
-             "requests from NVML's energy counter and from the integral of its power field, and gave a verdict on "
-             f"energy only where the two readings gave the same one; a window whose readings differed by more than "
-             f"{lv['tol']} % was left out.",
+             "It read the decode rate and the board's energy per generated token, from NVML's energy counter and "
+             "from the integral of its power field; a verdict on energy needed both readings to agree, and a window "
+             f"where they differed by more than {lv['tol']} % was left out.",
              "It ran at stock clocks.", "It was registered to change no setting."),
         para(f"Against no speculation at the same limit (the rate ratio, then the energy per token ratio by the "
              f"counter; {lv['q1']} % intervals in the report):"),
@@ -774,23 +774,16 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"The rule fixed before the run (question 2, one-sided {lv['q2']} % at each limit, not corrected over "
              "the limits) gave depth 2 on the rate and on the energy per token at every limit: depth 2 holds under "
              "these caps too.",
-             f"Corrected over the {len(LIMITS)} limits, one-sided {ke['level'] * 100:.1f} %, depth 1's lower bound "
-             f"against depth 2 on energy at {REF} W would be {ke['lo']['counter']:.4f} by the counter and "
-             f"{ke['lo']['field']:.4f} by field 186, both below 1 / 0.98, and the rule would give depth 1 there."),
+             f"Corrected over the {WORDS[len(LIMITS)]} limits, depth 1 would not be shown to take more than 2 % more "
+             f"energy per token than depth 2 at {REF} W, and the rule would give depth 1 there."),
         para(f"Each arm against itself at {REF} W in the same pass (the rate ratio, then the energy per token ratio "
              f"by the counter; {lv['q3']} % intervals in the report):"),
         t2,
-        para(f"The rate was shown lower than at {REF} W from {rest[0]} W down for no speculation and depths 1 and "
-             f"2, and from {top} W down for depth 3.",
-             f"The energy per token was shown lower from {rest[0]} W down for every arm, and at {top} W for depths 2 "
-             "and 3.",
-             f"At {LOW} W the arms kept {low_rates} of their rate and took {low_en} of their energy per token by the "
-             "counter.",
-             f"The limit of least energy per token was {LOW} W, the lowest limit run, for every arm.",
-             f"At {top} W depths 2 and 3 took less energy per token than at {REF} W "
-             f"({listed([q3[k]['ec'][0] for k in f['trade']])}) while their rate was shown less than 2 % lower "
-             f"({listed([q3[k]['rate'] for k in f['trade']])}, lower bounds {listed([q3[k]['lo'] for k in f['trade']])}); "
-             f"depth 2's rate was not shown lower and depth 3's was.",
+        para(f"The rate was shown lower than at {REF} W from {rest[0]} W down without speculation and at depths 1 "
+             f"and 2, and from {top} W down at depth 3.",
+             f"Energy per token was shown lower from {rest[0]} W down for every arm, and already at {top} W for depths "
+             "2 and 3, where the rate fell by less than 2 %.",
+             f"The lowest limit run, {LOW} W, took the least energy per token for every arm.",
              f"No decision follows: later phases keep {REF} W, and running them at a lower limit would need a phase "
              "registered for it."),
         para(caveat, scope,
@@ -804,7 +797,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"{span([dec[(REF, a)]['sm'] for a in ARMS])} MHz at {REF} W and "
              f"{span([dec[(LOW, a)]['sm'] for a in ARMS])} MHz at {LOW} W; each arm's text at a lower limit was its "
              f"text at {REF} W in every pair; and the share of drafted tokens accepted did not change with the limit."),
-        para(f"Predictions {listed([str(n) for n in hits])} hit.",
+        para(f"Predictions {listed([str(n) for n in hits])} held.",
              f"Prediction 3 missed on the one window outside {lv['tol']} %, and prediction 4 on one direction of "
              f"{int(hit4) + 2}: depth 2 was predicted to take less energy per token than depth 1 at {REF} W, "
              f"which was not shown; {hit4} hit, and one, depth 3 against depth 2 at {REF} W, was not scored, the "
@@ -813,7 +806,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"[Verdicts and caveats](PREREGISTRATION.md#phase-k-results-{DATE}),",
              f"[report](analysis/{report.name}),", f"[raw data](results/{run.name})."),
     ]
-    out["README.md, the Phase K section"] = "\n\n".join(sec)
+    out["docs/phases/k.md, the Phase K section"] = "\n\n".join(sec)
 
     # -- the README's other parts that name Phase K
     stock = stock_phases()
@@ -829,7 +822,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     by = DS.server_builds()
     need(by["N"] == by["P"] == by["R"] == {"4897f0762"} and all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES)
          and [ph for ph in DS.PHASES if "pr33778" in by[ph]][0] == "H", "the builds the status names")
-    out["README.md, the clocks"] = para(
+    out["docs/findings.md, the clocks"] = para(
         "**Phases L1 to F ran with the card overclocked.** A service on this host adds 100 MHz to the graphics "
         "clock and 800 MT/s to the memory transfer rate at every boot.",
         f"Phases {STOCK} and the zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with "
@@ -837,24 +830,23 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Compare the numbers of Phases L1 to F with each other, not with those of Phases {STOCK} or with a "
         "card at stock clocks "
         "([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).")
-    out["README.md, the status"] = para(
+    out["docs/findings.md, the status"] = para(
         f"**Status, {latest_date()}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H, M, I, J, K, N, P, Q "
         "and R have run.",
         f"Phases {STOCK} ran at stock clocks.",
         "Phases N, P, Q and R ran on upstream llama.cpp 4897f0762, the others on a274a3948, from Phase H also with "
         "#33778.")
-    out["README.md, what it found"] = para(
+    out["docs/findings.md, what it found"] = para(
         f"**Under power limits from {REF} down to {LOW} W depth 2 stayed the choice; from {rest[0]} W down every arm "
         "ran slower and took less board energy per token.**",
-        f"On Phase H's prompts with the new file, at {limits_w}, every MTP depth was faster than no speculation and "
-        "took less board energy per generated token at every limit, and the rule fixed before the run gave depth 2 "
-        f"on both at every limit (on energy at {REF} W only without correcting over the {len(LIMITS)} limits).",
-        f"At {LOW} W the arms kept {low_rates} of their rate at {REF} W and took {low_en} of their energy per token; "
-        f"at {top} W depths 2 and 3 took less energy per token, their rate shown less than 2 % lower.",
+        f"At {limits_w}, on Phase H's prompts with the new file, every MTP depth was faster than no speculation and "
+        "took less board energy per generated token.",
+        "The rule fixed before the run chose depth 2 by rate and by energy at every limit; by energy at "
+        f"{REF} W, only without correcting for the {WORDS[len(LIMITS)]} limits.",
         "The energy is NVML's reading of the board alone, with no external meter, in one session; no setting "
         f"changes. Measured at stock clocks. [K]({ANCHOR})", initial="- ", indent="  ")
     mf, ifs = o["m"], o["i"]
-    out["README.md, the crashes in what it found"] = para(
+    out["docs/findings.md, the crashes in what it found"] = para(
         "**In the llama-server phases up to F, all run with the card overclocked, 18 to 36 % of runs crashed; at stock "
         f"clocks a replay and Phases {STOCK} produced no crash.**",
         "Each crash came with an Xid 109 while a prompt was being processed, the signature of a GPU hang that a "
@@ -864,14 +856,15 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Phases {STOCK}, at stock clocks, had no crash in 576, 3,600, {mf['total']:,}, {ifs['total']:,}, "
         f"{o['j_total']}, {total:,}, {nn:,}, {pn:,}, {qn:,} and {rn:,} requests. [Crashes](#the-crashes)",
         initial="- ", indent="  ")
-    out["README.md, the row of phases"] = (
+    out["docs/phases/README.md, the row of phases"] = (
         f"| [K]({ANCHOR}) | How do the decode rate and the board's energy per token change with the power limit, "
-        f"and does depth 2 hold under a cap? | Depth 2 holds on the rate and on the energy at {limits_w} (on energy "
-        f"at {REF} W only without correcting over the {len(LIMITS)} limits). At {LOW} W the arms kept {low_rates} of "
+        f"and does depth 2 hold under a cap? | Depth 2 holds at all {WORDS[len(LIMITS)]} limits, {REF} to {LOW} W; "
+        f"at {REF} W its energy advantage over depth 1 holds only without correcting for the {WORDS[len(LIMITS)]} "
+        f"limits. At {LOW} W the arms kept {low_rates} of "
         f"their rate at {REF} W and took {low_en} of their energy per token (NVML's readings, ratios only). No "
         "setting changes. |")
     pdoc, plv, _ = o["j_cell"]
-    out["README.md, the crashes"] = para(
+    out["docs/crashes.md, the crashes"] = para(
         "Phase H, also at stock clocks and the default `-ub`, had no crash in 3,600 requests on short prompts, 612 "
         "of them on the 17 prompts processed in part as 150 to 340 tokens at once; it ran no arm with the offsets "
         "either.",
@@ -892,21 +885,21 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"of Phase P's ran MTP at depth 2 with two or four requests in flight, and {rflight:,} of Phase R's ran MTP at "
         "depth 1 or 2 with two or four. On that build, which prompts were processed in part as 150 to 340 tokens at "
         "once was not counted.")
-    out["README.md, not covered: clocks"] = para(
-        f"One card on one host, overclocked as described above in every phase but {STOCK}.",
+    out["docs/limitations.md, not covered: clocks"] = para(
+        f"One card on one host, overclocked, as [the findings](docs/findings.md) describe, in every phase but {STOCK}.",
         initial="- ", indent="  ")
-    out["README.md, not covered: energy"] = para(
+    out["docs/limitations.md, not covered: energy"] = para(
         "Energy only in Phase K, and only the board's: read from NVML's counter and power field with no external "
         "meter, so its figures are ratios within one session, not calibrated joules, and the CPU, the memory and "
         f"the rest of the host are not in them. A ratio across limits rests on the counter's error not changing "
         f"with the limit, which nothing here tests. No limit below {LOW} W was run.", initial="- ", indent="  ")
-    out["README.md, not covered: prompts"] = para(
+    out["docs/limitations.md, not covered: prompts"] = para(
         "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
         "each in Phases G and J, and 100 prompts from dolly, GSM8K and HumanEval in Phases H, M, I, K, N, P, Q and R; "
         "responses up to 512 tokens, and up to 2,048 in Phases I, N, P, Q and R; thinking on, but off in Phase D2, in "
         f"{WORDS[len(lt['P']['think_off'])]} of Phase P's arms and in {WORDS[len(lt['R']['think_off'])]} of Phase R's; "
         "greedy decoding, Phase Q's apart.", initial="- ", indent="  ")
-    out["README.md, the GPU row"] = (
+    out["docs/host.md, the GPU row"] = (
         f"| GPU | RTX 3090 24 GB, driver 610.43.02, power limit {REF} W (the card's default), which L1's power block "
         f"and Phase K lowered to as little as {LOW} W; +100 MHz graphics and +800 MT/s memory offsets in every phase "
         f"but {STOCK}, which ran at stock clocks |")
@@ -918,9 +911,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"its run ({total:,} requests, and those sent while the card settled after each change of the limit), and "
         f"the kernel logs of both hold no Xid line (PREREGISTRATION.md, \"Phase K results, {DATE}\").",
         f"The {tm['piece_prompts']} prompts processed in a piece of 150 to 340 tokens had "
-        f"{tm['piece_requests']:,} requests in the run, all answered.",
-        "As with Phases G, H, M, I and J, this does not show that the offsets caused the earlier crashes: no arm of "
-        "Phase K ran with the offsets.")
+        f"{tm['piece_requests']:,} requests in the run, all answered.")
     prereg = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
     heads = {ph: re.findall(rf"^### Phase {ph} results, (\d{{4}}-\d\d-\d\d)$", prereg, re.M) for ph in ("N", "P")}
     need(all(len(v) == 1 for v in heads.values()), "Phase N's or P's results heading")
@@ -930,10 +921,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Phases N and P, at stock clocks and the default `-ub`, on upstream 4897f0762 with Phase H's prompts, had no "
         f"crash in their runs ({nn:,} and {pn:,} requests), Phase P's {flight:,} of them with MTP at depth 2 and two "
         "or four requests in flight, and the kernel logs of both runs hold no Xid line (PREREGISTRATION.md, "
-        f"\"Phase N results, {heads['N'][0]}\" and \"Phase P results, {heads['P'][0]}\").",
-        "As with the phases before them, this does not show that the offsets caused the earlier crashes: neither "
-        "ran an arm with the offsets.")
-    return out
+        f"\"Phase N results, {heads['N'][0]}\" and \"Phase P results, {heads['P'][0]}\").")
+    return LY.place(out)
 
 
 def main(argv: list[str]) -> int:

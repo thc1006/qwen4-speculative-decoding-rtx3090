@@ -14,10 +14,11 @@ the request starts the kernel logs `Xid 109` (CTX SWITCH TIMEOUT,
 `Info 0xc003`) for the server's pid. The server log then ends with
 `CUDA error: unspecified launch failure` at whichever call the CPU happened
 to reach (`launch_mul_mat_q`, `cudaStreamSynchronize`, ...), and the server
-exits. A restart recovers it. This happened in about one arm-run in four or
-five. With one request in flight, 87 of the 89 crashes came at six MT-Bench
-prompts whose main prefill chunk is 165 to 220 tokens. mt133, whose main
-chunk is 364 tokens, ran 328 times and never crashed.
+exits. A restart recovers it. In Phases A to E this happened in about one
+arm-run in four or five. With one request in flight, 87 of their 89 crashes
+came at six MT-Bench prompts whose main prefill chunk is 165 to 220 tokens.
+mt133, whose main chunk is 364 tokens, ran 328 times in those runs and never
+crashed; the replay of 2026-12-08 crashed at it once.
 
 llama-server prefills a prompt in batches. At a274a3948
 (`tools/server/server-context.cpp`, the prompt loop in `update_slots`) it
@@ -103,7 +104,7 @@ Options (`python3 bench/prefill_replay.py --help` lists all of them):
 |---|---|
 | `--arm baseline\|spec-mtpe-n1` | Phase E's arm whose server is used |
 | `--ub N` | passes `-ub N` to the server (default: none, so llama.cpp's 512) |
-| `--precede-decode` | before each prefill-only request, sends a normal 512-token request (mt122, 47 prompt tokens, which never crashed) on the same server |
+| `--precede-decode` | before each prefill-only request, sends a normal 512-token request (mt122, 47 prompt tokens, which never crashed with one request in flight) on the same server |
 | `--launch-blocking` | `CUDA_LAUNCH_BLOCKING=1` for the server |
 | `--disable-graphs` | `GGML_CUDA_DISABLE_GRAPHS=1` for the server |
 | `--thermal cold [--idle-s S]` | waits S seconds (default 60) with the card idle before every scored request; refused with `--precede-decode` |
@@ -155,7 +156,8 @@ line to `HOST_CHANGES.log`.
 At boot, `gpu-overclock.service` starts a headless Xorg on `:0` (with `-ac`)
 and `/usr/local/bin/gpu-apply-offsets.sh` sets a graphics clock offset of
 +100 MHz and a memory transfer rate offset of +800 on every performance
-level. Every phase ran with them. This option sets both to 0 for the run and
+level. Phases L1 to F ran with them; the phases from G on ran with both at 0.
+This option sets both to 0 for the run and
 puts them back afterwards. It is off unless given and changes the host for
 the length of the run. The driver refuses it together with `--lgc`: one
 change to the card per run.
@@ -250,8 +252,8 @@ there:
 | `--precede-decode` | Does the state the arm-runs had before each prefill matter? | Plain prefills follow each other within a fraction of a second; in the arm-runs each prefill followed a decode. The decode also heats the card. Under H1 as the notes found it (cooler card, higher boost bin, more hangs), the heat alone predicts *fewer* hangs than plain, while a load step at the decode-to-prefill transition predicts more. The contrast cannot separate the two: a rate above plain says the transition matters despite the heat; a rate below or equal says nothing about the transition. The report's clock table, per condition, shows how far the clocks before the requests differ. |
 | `--ub 128` (or 256) | Is the danger the size of the batch the kernels see? | `-ub 128` moves the server's cuts: a prompt of 193 to 248 tokens becomes batches of 24, n - 156 (37 to 92), 128 and 4, so no batch is 165 to 220 long. `-ub 256` leaves the cuts and the batch of 165 to 220 as they are. If crashes go away at 128 and stay at 256, the danger is the size of the batch (a kernel's shape: H2, or H1 with a shape-sensitive kernel). If they stay at 128, it is not. The report counts rows both by the prompt (the same prompts in every column) and by the largest batch at the row's -ub, and names the batch each failure came in. |
 | `--launch-blocking` | Which kernel hangs? | With launches synchronous, the error comes at the call of the kernel that did not finish, and the backtrace in the server log names it (MoE `mul_mat_q`, flash attention, gated delta net, cuBLAS). It also changes timing: if crashes go away, that points at overlap between kernels (an H2 race), not at one kernel. Slow; never use it for speed. |
-| `--disable-graphs` | Is it the known llama.cpp CUDA-graph hang? | Expected: no change. Graphs are used in decode, not prefill, and that known hang logs Xid 8, not 109. Cheap to rule out, and most useful together with `--precede-decode`. |
-| `--thermal cold` / `warm` | Does the card's state at the start of a request matter? | In Phases A to E, crashes were 2 to 2.8 times as likely when the clock in the 2 s before the request was at 2025 MHz or more, that is, a cooler card at a higher boost bin. That was found after the fact. H1 predicts cold > warm. `cold` idles before every scored request, so it holds for each one. `warm` only sets the state at each server start: the back-to-back prefills that follow set their own, so the label describes the start, not the requests; the per-condition clock table is what the requests had. |
+| `--disable-graphs` | Do CUDA graphs take part? | Expected: no change. Graphs are used in decode, not prefill. Cheap to rule out, and most useful together with `--precede-decode`. |
+| `--thermal cold` / `warm` | Does the card's state at the start of a request matter? | H1 predicts cold > warm. `cold` idles before every scored request, so it holds for each one. `warm` only sets the state at each server start: the back-to-back prefills that follow set their own, so the label describes the start, not the requests; the per-condition clock table is what the requests had. |
 | `--zero-offsets` | Do the clock offsets take part in the hang? | `docs/xid_findings.md` found that a locked clock cannot answer this, since it keeps the +100 graphics offset at every bin and leaves the memory offset alone. H1 with the offsets as the margin that runs out predicts a drop at 0 and 0; H2 and H3 predict no change. A drop does not say which offset matters: both are removed together. |
 | `--lgc MIN,MAX` | Does keeping the card out of its top boost bins remove the hang? | The most direct test of H1. For example `--lgc 210,1995` keeps it under the 2025 and 2040 MHz bins. H1 predicts a drop; H2 and H3 predict no change. It changes the system being measured, so it is the owner's decision. |
 | `--arm spec-mtpe-n1` | Does the MTP head's own prefill matter? | In Phases A to E, crash rates were about the same across arms (0.041 to 0.045 at the six prompts). The backtrace of one Phase E crash in an MTP arm ran through the MTP draft context's processing of the prompt. |
@@ -410,7 +412,8 @@ thermal conditions, `--disable-graphs` and `--lgc` come in a later session.
 ## A session on the clock offsets
 
 The owner approved a diagnostic window with both offsets at 0, restored to
-+100 and +800 afterwards; regular benchmark runs keep the offsets.
++100 and +800 afterwards. It ran on 2026-12-08; benchmark phases since then
+have run at 0.
 Alternate the offsets as booted (A) and zeroed (B), A B A B, 10 minutes
 each, at the default `-ub`, with the synthetic prompts narrowed to the range
 where the first session saw failures (main chunks 150 to 340) plus the seven

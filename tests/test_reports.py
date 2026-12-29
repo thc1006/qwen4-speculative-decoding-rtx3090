@@ -1,7 +1,7 @@
 """Every committed report is its script's output, from this tree and from a copy of it at another path.
 
 analysis/disclosures.py's REPORTS lists each committed report with the command that writes it, the
-README's "How to recompute" prints the same list, and this module runs each command and compares its
+docs/reproduce.md prints the same list, and this module runs each command and compares its
 output with the committed file byte for byte. Two differences are expected and taken out, each only where
 its cause holds:
 
@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "tests"))
 import disclosures as DS  # noqa: E402
+import layout as LY  # noqa: E402
 
 ENV = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
 RUNNER_NOTE = b"- the runner that ran is not byte-identical to bench/retest_runner.py in this tree\n"
@@ -121,11 +122,14 @@ class EveryReportIsItsScripts(unittest.TestCase):
         self.assertEqual(as_committed(regenerate(rep, cmd, ROOT), committed, run_of(cmd)), committed)
 
     def test_every_relative_link_in_the_readme_resolves(self):
-        text = (ROOT / "README.md").read_text(encoding="utf-8")
-        links = re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text) + re.findall(r'(?:src|srcset|href)="([^"#:]+)"', text)
-        local = sorted({x for x in links if "://" not in x and not x.startswith("mailto:")})
+        # the front page's and each document's, from the file that writes it
+        local = set()
+        for name in ("README.md", *LY.DOCS):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            links = re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text) + re.findall(r'(?:src|srcset|href)="([^"#:]+)"', text)
+            local |= {(name, x) for x in links if "://" not in x and not x.startswith("mailto:")}
         self.assertGreater(len(local), 40)
-        self.assertEqual([x for x in local if not (ROOT / x).exists()], [])
+        self.assertEqual(sorted(x for x in local if not ((ROOT / x[0]).parent / x[1]).exists()), [])
 
     def test_the_h_report_is_the_same_from_another_path(self):
         # bench/h_builds.py places the stock build under the checkout; the report reads the directory the
