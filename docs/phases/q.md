@@ -40,16 +40,19 @@ are 1.2635 to 1.4088 (unregistered). Weighted by tokens, probabilistic drafts
 ran at 1.0260 times the rate of greedy ones at depth 2 and 1.0353 at depth 3
 (unregistered). Against depth 2 with greedy drafts, the rule's comparison,
 only probabilistic drafts at depth 2 are above the 2 % margin weighted by
-tokens, a point estimate with no registered test; the rule was read per
-prompt. The arms' responses differ: MTP's text was no speculation's at no more
-than 2 of the 100 prompts in any arm (unregistered), and no response was
-graded; 176 of the 6,400 gave no answer, all 2,048 tokens spent thinking. The
-table's arms, and the no-speculation arm they are compared with, sent seed 42
-with every prompt, so their blocks repeat the same draws: the intervals cover
-timing and prompts, not another seed. Each prompt came after the same prompt
-in every block, so every MTP arm's accepted drafts and rate, and any arm's
-text that depends on the request before, are for the file's order of prompts;
-the probe's test of that effect was uninformative by its own rule.
+tokens. That is a point estimate with no registered test, and the rule was
+read per prompt.
+
+The arms' responses differ: MTP's text was no speculation's at no more than 2
+of the 100 prompts in any arm (unregistered), and no response was graded. 176
+of the 6,400 responses gave no answer, all 2,048 tokens spent thinking.
+
+The table's arms, and the no-speculation arm they are compared with, sent seed
+42 with every prompt, so their blocks repeat the same draws: the intervals
+cover timing and prompts, not another seed. Every block sent the prompts in
+the file's order, so the MTP arms' accepted drafts and rates, and any arm's
+text that depends on the request before, are for that order. The probe's test
+of that effect was uninformative by its own rule.
 
 MTP made prompt processing longer at every prompt: 101.4 to 102.8 ms against
 93.4, median (unregistered). Depth 2's gain ran from 1.126 to 1.739 by prompt,

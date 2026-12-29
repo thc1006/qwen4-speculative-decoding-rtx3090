@@ -827,7 +827,7 @@ def order_texts() -> dict[str, str]:
     out = {}
     out["docs/findings.md, the registrations"] = para(
         "Every phase was written down and committed before it ran, in [PREREGISTRATION.md](PREREGISTRATION.md); "
-        "this page summarises the results.",
+        "this page summarises the results, and [what to run](docs/settings.md) gives the settings.",
         f"For Phases {late[0]} to {late[-1]} the evidence of that order is the commits' own times, set on the "
         f"author's machine, {min(gaps)} to {max(gaps)} seconds before each run: the GitHub repository was created "
         f"{mins} minutes after L1 started, and these registrations reached GitHub after their runs had begun.",
@@ -858,9 +858,9 @@ def order_texts() -> dict[str, str]:
     need(all(m["dirty"] for m in man), "a run's manifest records a clean checkout")
     out["docs/methods.md, how: the manifests"] = para(
         f"Each of the {len(man)} llama-server runs' manifests records the harness commit it ran from and "
-        "`dirty: True`. The flag is `git status --porcelain` not empty, which a file git does not track sets as "
-        "much as a changed one, so it does not by itself say a tracked file differed; in "
-        f"{sum(m['runner_matches'] for m in man)} of the {len(man)} the runner's recorded sha256 is that of "
+        "`dirty: True`. The flag only says that `git status --porcelain` printed something, which an untracked "
+        "file also does. In "
+        f"{sum(m['runner_matches'] for m in man)} of the {len(man)}, the runner's recorded sha256 is that of "
         "`bench/retest_runner.py` at the recorded commit (in the record above).")
     out["docs/methods.md, how: the registrations"] = para(
         "Each phase is written into [PREREGISTRATION.md](PREREGISTRATION.md) and committed before it runs: the "

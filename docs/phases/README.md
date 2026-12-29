@@ -5,7 +5,7 @@
 | [L1](l1.md#l1-baseline-no-speculation) | How fast is plain decoding, and what moves it? | 109.67 tok/s with the table prefetched through the mapping (not llama.cpp's default); six runs with identical arguments differed by 8 % in decoding and 66 % in prompt processing. |
 | [L2](l2.md#l2-where-the-n-gram-table-is-read-from) | Does it matter how the n-gram table is read? | Yes. Copied into memory: 134.13 tok/s and steady. Mapped: means of 113.49 and 118.19 tok/s, and prompt processing unsteady. |
 | [L3](l3.md#l3-can-other-work-share-the-host) | Can other work run on spare CPU cores during a measurement? | Not shown to be harmless, so later phases were to run nothing else. |
-| [A](a.md#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.31, 1.35, 1.25 and 1.14 times at depths 1 to 4; depth 1 chosen; later phases replaced it with depth 2 for one request at a time with thinking on, and Phase R for thinking off and two and four requests in flight. |
+| [A](a.md#a-mtp-speculative-decoding-by-draft-depth) | How much faster is MTP, and at which draft depth? | 1.31, 1.35, 1.25 and 1.14 times at depths 1 to 4; depth 1 was chosen. Later phases replaced it with depth 2. |
 | [B](b.md#b-decode-by-context-depth-and-kv-cache-type) | How much does decoding slow with a long context, by K/V type? | At 131,072 tokens: 0.80 of the empty-cache rate with f16, 0.48 with q8_0. |
 | [D](d.md#d-qwen36s-speculation-conditions-run-on-qwen4) | Does speculation lose on Qwen4 where it lost on Qwen3.6? | Yes, in every case that could be judged. |
 | [E](e.md#e-truncating-mtp-drafts-with-p_min) | Does truncating MTP drafts beat depth 1? | No: 6 to 32 % slower. |

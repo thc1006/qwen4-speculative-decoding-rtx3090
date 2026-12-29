@@ -19,9 +19,9 @@ XID = "docs/xid_findings.md"
 # sha256 of the hand-written text (`hand_text`): every document with its printed parts taken out, and the front
 # page's licence section. It replaces README_OUTSIDE_SHA, which froze the same words while they stood in
 # README.md.
-HAND_SHA = "e30869a6d5bd42cda955caa81ec1f94d54cdfb2f6391e454cd197cef13cb539d"
+HAND_SHA = "e27021fa2092880522b64f86b0ca9d3baf7afb36f5090db1ecdec7d2fc2dca45"
 # sha256 of docs/xid_findings.md with its printed parts taken out.
-XID_SHA = "3f548492eedc945dcd79e6cebc645bea3c5c0e3aa04e8ca230b6e33b1064b061"
+XID_SHA = "9cab7066730fa9bb332153caa60ca8457b172f22a62b72e0c042aea2ec1e0f7e"
 
 
 def read(name: str) -> str:

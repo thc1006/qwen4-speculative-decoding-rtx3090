@@ -16,15 +16,14 @@ required check.
 - **unit**: the whole suite through `tests/run_parallel.py`, one test class to
   a process, each in network and PID namespaces of its own, from a full clone,
   since some tests read past commits. Before the tests, the job installs numpy
-  and runs
-  [`.github/runner_setup.sh`](../.github/runner_setup.sh), which refuses to run
-  anywhere but on a GitHub-hosted runner, turns off AppArmor's restriction on
-  unprivileged user namespaces
+  and runs [`.github/runner_setup.sh`](../.github/runner_setup.sh), which
+  refuses to run anywhere but on a GitHub-hosted runner, turns off AppArmor's
+  restriction on unprivileged user namespaces
   (`kernel.apparmor_restrict_unprivileged_userns`), stops and masks snapd,
   whose squashfs mounts the grading sandbox of `analysis/n_grade.py` cannot
   remount read-only, and makes the namespaces the tests make once, failing if
-  it cannot. `tests/run_parallel.py` decides this job's verdict; few mutations
-  guard it, those of its refusals and of the skips it writes down.
+  it cannot. `tests/run_parallel.py` decides this job's verdict; the few
+  mutations that guard it cover its refusals and the skips it writes down.
 - **mutation**: `tests/mutate.py` in sixteen shards, one test at a time,
   after the same setup, since the tests of `analysis/n_grade.py` are controls
   of mutations in every shard. `--shard=I/N` takes the mutations whose index in

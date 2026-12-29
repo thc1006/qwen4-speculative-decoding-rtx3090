@@ -1,5 +1,10 @@
 # F: CUDA graphs and truncated MTP drafts
 
+In Phase E a truncated draft spent more time a step, outside drafting, than
+the number of tokens it checked explains. Phase F asked whether that time
+goes into rebuilding the compute graph, comparing it with the last one, or
+recording it again.
+
 llama.cpp builds a compute graph for each step and reuses the last one when
 the step has the same shape. With CUDA graphs on, the backend records a
 graph's kernel launches once and replays them. When the graph changes, it
