@@ -1,9 +1,9 @@
 """Every committed report is its script's output, from this tree and from a copy of it at another path.
 
 analysis/disclosures.py's REPORTS lists each committed report with the command that writes it, the
-docs/reproduce.md prints the same list, and this module runs each command and compares its
-output with the committed file byte for byte. Two differences are expected and taken out, each only where
-its cause holds:
+docs/reproduce.md prints the same list, and this module runs each command, in a test of its own,
+and compares its output with the committed file byte for byte. Two differences are expected and taken
+out, each only where its cause holds:
 
 - a run whose runner (its manifest's runner_sha256) is not bench/retest_runner.py in this tree gets one
   note saying so, which the report committed when the two were the same does not have;
@@ -104,14 +104,10 @@ class EveryReportIsItsScripts(unittest.TestCase):
         self.assertEqual(sorted(on_disk - listed), [])
         self.assertEqual(sorted(listed - on_disk), [])
 
-    def test_each_report_is_its_scripts_output(self):
-        for rep, cmd in DS.REPORTS:
-            if "/g_more_" in rep:
-                continue
-            with self.subTest(report=rep):
-                committed = (ROOT / rep).read_bytes()
-                out = regenerate(rep, cmd, ROOT)
-                self.assertEqual(as_committed(out, committed, run_of(cmd)), committed)
+    def test_every_report_has_a_test_of_its_own(self):
+        names = [name_of(r) for r, _ in REGENERATED]
+        self.assertEqual(len(set(names)), len(names))
+        self.assertEqual(sorted(n for n in dir(self) if n.startswith("test_report_")), sorted(names))
 
     def test_g_more_is_its_scripts_output(self):
         why = g_more_missing()
@@ -241,6 +237,27 @@ class TheRunnerNote(unittest.TestCase):
         self.assertEqual(as_committed(noted, body, None), noted)
         with self.assertRaises(AssertionError):
             as_committed(noted + RUNNER_NOTE, body, run)
+
+
+# One test a report, not one test for all of them: together they take several minutes, and the mutation
+# gate gives a test run 600 s, its control on a CI runner among them. g_more.py's is test_g_more above.
+REGENERATED = [(r, c) for r, c in DS.REPORTS if "/g_more_" not in r]
+
+
+def name_of(rep: str) -> str:
+    return f"test_report_{Path(rep).stem}"
+
+
+def one_report(rep: str, cmd: str):
+    def test(self):
+        committed = (ROOT / rep).read_bytes()
+        out = regenerate(rep, cmd, ROOT)
+        self.assertEqual(as_committed(out, committed, run_of(cmd)), committed)
+    return test
+
+
+for _rep, _cmd in REGENERATED:
+    setattr(EveryReportIsItsScripts, name_of(_rep), one_report(_rep, _cmd))
 
 
 if __name__ == "__main__":
