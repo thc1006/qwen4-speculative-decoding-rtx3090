@@ -22755,6 +22755,10 @@ MUTATIONS += [
      'both = sum((g["proc_use"].get("ours", 0)) >= T.OTHER_UTIL for _, g in other)',
      'both = len(other)',
      'tests.test_t_report.TheHostLines.test_anothers_use_says_how_often_a_server_used_the_card_too'),
+    ('PT-180 the page claims a match when the runner changed since Phase S', 'analysis/front_page.py',
+     'f["s_runner_changed"] = ran != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()',
+     'f["s_runner_changed"] = False',
+     'tests.test_front_page.TheFrontPage.test_how_to_recompute_says_a_runner_changed_since_phase_s'),
 ]
 
 

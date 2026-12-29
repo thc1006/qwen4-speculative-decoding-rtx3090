@@ -221,8 +221,9 @@ python3 analysis/s_report.py results/s1_20261229_032951 |
   diff - analysis/s_report_s1_20261229_032951.md
 ```
 
-No output means the report matches. The script uses only the standard library
-and git, and was run here with Python 3.13. See [every report's
+The one line it shows says that `bench/retest_runner.py` has changed since
+Phase S ran; the rest of the report matches. The script uses only the standard
+library and git, and was run here with Python 3.13. See [every report's
 command](docs/reproduce.md) and what running a phase again needs.
 
 <a id="continuous-integration"></a>

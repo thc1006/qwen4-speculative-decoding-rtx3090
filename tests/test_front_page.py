@@ -4,6 +4,7 @@ front page and the documents resolves. The script stops when a sentence no longe
 those checks has a test here."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -100,6 +101,21 @@ class TheFrontPage(unittest.TestCase):
                            timeout=900, env=ENV)
         self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace")[-600:])
         self.assertEqual(p.stdout.decode("utf-8"), read("README.md"))
+
+    def test_how_to_recompute_says_a_runner_changed_since_phase_s(self):
+        man = FP.S_RUN / "sq1" / "manifest.json"
+        now = hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+        real = Path.read_text
+        for ran, changed, says in ((now, False, "```\n\nNo output means the report matches."),
+                                   ("0" * 64, True, "The one line it shows says that `bench/retest_runner.py`")):
+            def doctored(path, *args, **kwargs):
+                text = real(path, *args, **kwargs)
+                return re.sub(r'"runner_sha256": "[0-9a-f]+"', f'"runner_sha256": "{ran}"', text) if path == man \
+                    else text
+            with self.subTest(changed=changed), mock.patch.object(Path, "read_text", doctored):
+                f = FP.facts()
+                self.assertEqual(f["s_runner_changed"], changed)
+                self.assertIn(says, FP.page(f))
 
     def test_it_cites_the_concept_doi_and_no_release(self):
         text = read("README.md")
