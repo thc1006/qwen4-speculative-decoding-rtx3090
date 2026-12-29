@@ -102,13 +102,14 @@ that is 2. llama.cpp's default depth is 3, so it has to be set.
 Phase M: 100 prompts, responses of up to 512 tokens, 99 % intervals.
 
 The choice was made and then measured on the same 100 prompts. Phase S ran
-depths 1, 2 and 3 on 100 others, and with one request at a time depth 2 is
-borne out on them, thinking on and off: depth 1 was shown more than 2 % slower
-than it, and it was not shown more than 2 % slower than depth 3. With thinking
-on it was also shown not more than 2 % slower than depth 3. With thinking off
-it was not: depth 3's estimate was higher, 1.54 against 1.51 times no
-speculation. With two and four requests in flight the new prompts did not
-decide the depth, and the setting stays. [S](docs/phases/s.md)
+depths 1, 2 and 3 on 100 others. With one request at a time depth 2 is borne
+out on them, thinking on and off: depth 1 was shown more than 2 % slower than
+depth 2, and depth 2 was not shown more than 2 % slower than depth 3. With
+thinking on, depth 2 was also shown to lose no more than 2 % to depth 3. With
+thinking off that was not shown, and depth 3's estimate was higher, 1.54
+against 1.51 times no speculation. With two and four requests in flight the
+new prompts did not decide the depth, and the setting stays.
+[S](docs/phases/s.md)
 
 ### Power limit
 
@@ -186,11 +187,11 @@ Which of the two offsets matters is not known. [The crashes](docs/crashes.md).
 - Each phase's comparisons ran in one session. Phase A was repeated whole a
   day later and agreed within 0.001. Phase P ran one of Phase N's comparisons
   again, and Phase R three of Phase P's; they agreed within 0.007 and 0.003.
-- The prompts are MT-Bench's 40 first turns, 100 prompts from dolly, GSM8K and
-  HumanEval (36 to 774 tokens long, median 74), 100 more from the same three
-  sources that Phase S ran, and eight long documents. Phases H, M, I, K, N, P,
-  Q and R all ran the same first 100. Only the draft depth, at temperature 0,
-  was tested on prompts held out.
+- The prompts are MT-Bench's 40 first turns, two sets of 100 from dolly, GSM8K
+  and HumanEval, and eight long documents. Phases H, M, I, K, N, P, Q and R
+  all ran the first set (36 to 774 tokens long, median 74), and Phase S the
+  second. Only the draft depth, at temperature 0, was tested on prompts held
+  out.
 - In Phase Q, which sampled at the model file's defaults, the settings
   compared sent each prompt with one seed, and each setting gave it the same
   response in every block. Its intervals therefore cover timing and the choice

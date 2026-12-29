@@ -24,19 +24,22 @@ In flight they are over sub-blocks. A response that fell into repetition (a
 collapse) in an MTP arm removes its sub-block from that arm's comparisons, and
 a comparison with fewer than 4 of its 8 sub-blocks left is not judged.
 
-With one request at a time depth 2 holds on these prompts, thinking on and
-off: depth 1 was shown more than 2 % slower than depth 2, and depth 2 was not
-shown more than 2 % slower than depth 3. With thinking on, depth 2 was also
-shown not more than 2 % slower than depth 3. With thinking off it was not:
-depth 3's estimate was higher, 1.5403 against 1.5136 times no speculation, and
-depth 2 ran at 0.9826 of depth 3's rate (0.9655 to 1.0001).
+With one request at a time depth 2 holds on these prompts, with thinking on
+and off. Depth 1 was shown more than 2 % slower than depth 2. Against depth 3
+the test asks whether depth 2 is more than 2 % slower, and in neither case did
+it show that. With thinking on the result goes further: the whole interval
+lies above 0.98, so depth 2 was shown to lose no more than 2 % to depth 3.
+With thinking off it was not: the interval reaches down to 0.9655, and depth
+3's estimate was higher, 1.5403 against 1.5136 times no speculation, with
+depth 2 at 0.9826 of depth 3's rate (0.9655 to 1.0001).
 
 With two and four requests in flight the phase reaches no decision, and the
-setting stays. 32 collapses in the MTP arms, on 5 prompts, removed sub-blocks.
-The arm without speculation fell into repetition on 3 of those prompts as well
-(8 times, listed and not counted). With the removed sub-blocks kept in,
-described and not judged, depth 1 ran at 0.9536 and 0.9336 of depth 2's rate
-with two and four in flight, and depth 2 at 1.0479 and 1.0044 of depth 3's.
+setting stays at depth 2, Phase R's. 32 collapses in the MTP arms, on 5
+prompts, removed sub-blocks. The arm without speculation fell into repetition
+on 3 of those prompts as well (8 times, listed and not counted). With the
+removed sub-blocks kept in, described and not judged, depth 1 ran at 0.9536
+and 0.9336 of depth 2's rate with two and four in flight, and depth 2 at
+1.0479 and 1.0044 of depth 3's.
 
 All 9,600 requests counted and none crashed. With one request at a time each
 arm gave each prompt the same text in every sub-block, but an MTP arm gave the
@@ -50,10 +53,10 @@ still reasoning and returned no answer: 152 of 1,600 with one request at a
 time, 287 of 3,200 with two in flight and 290 of 3,200 with four. The card
 held at most 21,379 MiB, with four in flight and a context of 65,536.
 
-The phase ran twice. A file other than the chain's log was read during the
-first run's measured window, which breaks the activity rule, so that run gets
-no verdicts and none of its rates is used. The run reported here is the one
-rerun the registration allows, with the same seed.
+The phase ran twice. While the first run was being measured, a file other than
+the log of its launch script was read, which the activity rule does not allow,
+so that run gets no verdicts and none of its rates is used. The run reported
+here is the one rerun the registration allows, with the same seed.
 
 No setting changes. These figures are for temperature 0 and prompts chosen by
 Phase H's rule. Depths above 3, the older MTP layer, long prompts, other
