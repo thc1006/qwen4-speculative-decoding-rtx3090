@@ -23,11 +23,13 @@ sys.path.insert(0, str(A))
 
 import disclosures as DS  # noqa: E402
 import figures as FIG  # noqa: E402
+import s_results as SR  # noqa: E402
 import summary as SUM  # noqa: E402
 from k_results import para  # noqa: E402
 
 need = DS.need
 R_RUN = ROOT / "results" / "r1_20261227_091754"
+S_RUN = ROOT / "results" / DS.S_RUN
 # the repository's concept DOI at Zenodo, which resolves to its newest archived release
 DOI = "10.5281/zenodo.25672528"
 # the licences, as README.md has had them; tests/documents.py freezes this section
@@ -99,10 +101,10 @@ def facts() -> dict:
              f"at {w} W depth 2 is not faster with less energy per token")
         at_420[w] = (float(rate), float(energy))
     f["k_base"] = at_420[420][1]
-    on = [d["m"][0], d["q"][0], d["i"][0], d["t2"][0], d["j65"][0], d["j113"][0], at_420[420][0], gain_n]
+    on = [d["m"][0], d["q"][0], d["i"][0], d["t2"][0], d["j65"][0], d["j113"][0], d["son"][0], at_420[420][0], gain_n]
     need(min(on) > 1.3, "a thinking-on gain is under 1.3")
     f["on"] = (shown(min(on)), shown(max(on)))
-    levels = [d[x][3] for x in ("m", "q", "i", "t2", "j65", "j113", "off", "c2", "c4")]
+    levels = [d[x][3] for x in ("m", "q", "i", "t2", "j65", "j113", "son", "off", "soff", "c2", "c4", "s4")]
     f["levels"] = (min(levels), max(levels))
 
     # weighted by tokens
@@ -168,9 +170,11 @@ def facts() -> dict:
     need(sorted(before) == ["c2", "c4", "off"] and all(abs(d[c][0] - float(before[c])) < 0.003 for c in before),
          "Phase R did not agree with Phase P within 0.003")
 
-    # Phase S, which the status line names: registered, not run
-    need("## Phase S:" in doc("PREREGISTRATION.md") and not list(ROOT.glob("results/s1_*")),
-         "Phase S is not registered and unrun")
+    # Phase S: the draft depth on prompts no earlier run used. SR.facts() stops unless depth 2 is borne out with one
+    # request at a time, shown not more than 2 % slower than depth 3 with thinking on alone, depth 3's estimate is the
+    # higher with thinking off, and two and four in flight are not decided
+    t = SR.facts()["table"]
+    f["s_off"] = tuple(shown(float(t["off", f"depth {n} over no speculation"][0])) for n in (2, 3))
 
     # which registrations were merged on GitHub before their runs, from the record of the order
     order = json.loads(doc("docs/registration_order.json"))["rows"]
@@ -179,10 +183,10 @@ def facts() -> dict:
          and all((datetime.fromisoformat(x["merged"][1]) < datetime.fromisoformat(x["start"])) == (x["phase"] not in early)
                  for x in order), "the registrations merged before their runs are not those from Phase D on")
 
-    # recomputing Phase R gives the committed report with no note: the runner in the tree is the one that ran
-    ran = json.loads((R_RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))["runner_sha256"]
+    # recomputing Phase S gives the committed report with no note: the runner in the tree is the one that ran
+    ran = json.loads((S_RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))["runner_sha256"]
     need(ran == hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest(),
-         "Phase R's report now carries a note about its runner")
+         "Phase S's report now carries a note about its runner")
 
     # host, build and weights, from the page that holds them
     host = doc("docs/host.md")
@@ -195,7 +199,7 @@ def facts() -> dict:
     need("The first, 20.5 GB, goes on the card. The second, 11.5 GB," in joined(host), "the file sizes changed")
     upstream = joined(doc("docs/upstream.md"))
     need("a274a3948 is the build of Phases L1 to H; the #33778 build, that commit with #33778 cherry-picked, the "
-         "build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q and R." in upstream,
+         "build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q, R and S." in upstream,
          "the builds by phase changed")
 
     # the sentences of "not covered", held to the full list, the prompt files and the runs that were graded
@@ -209,13 +213,16 @@ def facts() -> dict:
         need(said in joined(doc(page_)), f"{page_} no longer says: {said}")
     need(len(doc("bench/prompts/h_prompts.jsonl").splitlines()) == 100, "Phase H's prompts are not 100")
     need(len(json.loads(doc("bench/g_sources.json"))["documents"]) == 8, "the long documents are not eight")
-    graded = sorted(p.parent.name for p in ROOT.glob("results/*/n_grade.json"))
-    need(graded == sorted(DS.RUN_OF[x] for x in ("N", "P", "R")), "the graded runs are not those of N, P and R")
+    graded = sorted(p.parent.name for g in ("n_grade.json", "s_grade.json") for p in ROOT.glob(f"results/*/{g}"))
+    need(graded == sorted([*(DS.RUN_OF[x] for x in ("N", "P", "R")), DS.S_RUN]),
+         "the graded runs are not those of N, P, R and S")
+    need(sorted(p.name for p in ROOT.glob("results/s1_*")) == [DS.RUN_OF["S"], DS.S_RUN],
+         "Phase S's runs are not the two the page speaks of")
 
     # the phase index, in run order
     f["phases"] = re.findall(PHASE_RE, doc("docs/phases/README.md"), re.M)
     need([x[0] for x in f["phases"]] == ["L1", "L2", "L3", "A", "B", "D", "E", "F", "G", "H", "M", "I", "J", "K",
-                                         "N", "P", "Q", "R"], "the phase index lists other phases")
+                                         "N", "P", "Q", "R", "S"], "the phase index lists other phases")
     return f
 
 
@@ -256,6 +263,7 @@ PHASE_ANCHORS = {
     "P": ("p-thinking-off-and-requests-in-flight-on-phase-ns-build",),
     "Q": ("q-mtp-at-the-files-default-sampling-on-phase-ns-build",),
     "R": ("r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks",),
+    "S": ("s-the-draft-depth-on-100-prompts-not-used-to-choose-it",),
 }
 # at stock clocks, the page's short question and answer, and the words of the index's answer it rests on
 ANSWERS = {
@@ -279,6 +287,9 @@ ANSWERS = {
           ("Depth 2 with greedy drafts stays",)),
     "R": ("Which setting for thinking off, and for two and four requests in flight?", "The new layer at depth 2.",
           ("The new file at depth 2:",)),
+    "S": ("Does depth 2 hold on prompts not used to choose it?",
+          "Yes, with one request at a time. With two and four in flight: not decided.",
+          ("With one request at a time, yes", "With two and four in flight, not decided.")),
 }
 
 
@@ -302,6 +313,9 @@ def page(f: dict) -> str:
     s, d = f["sum"], f["fig"]
     lo, hi = f["on"]
     off, two, four = d["off"][0], d["c2"][0], d["c4"][0]
+    both = lambda *keys: " to ".join(sorted({shown(d[x][0]) for x in keys}))
+    ons = ("m", "q", "i", "t2", "j65", "j113", "son")
+    s2, s3 = f["s_off"]
     jx = d["j65"][0]
     pr1, pr2 = f["prompt_time"]
     even1, even2 = s["even"]
@@ -321,7 +335,7 @@ def page(f: dict) -> str:
              "release, and state the release version, as [CITATION.cff](CITATION.cff) asks."),
         para("**Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s memory).",
              f"Phases {f['stock']} ran at stock clocks. Do not compare rates across the two groups."),
-        para(f"**Status, {f['date']}:** phases {f['ran']} have run. Phase S was registered on 2026-12-28 and has not run."),
+        para(f"**Status, {f['date']}:** phases {f['ran']} have run."),
         "## What it found",
         para("MTP (multi-token prediction) is speculative decoding with a small head inside the model: it drafts up",
              "to a set number of tokens, the draft depth, and the model checks them in one pass."),
@@ -331,9 +345,9 @@ def page(f: dict) -> str:
         picture("headline", (
             "Estimates and intervals of the decode rate with MTP at depth 2 over the rate without speculation, log "
             "scale. Estimates: one request at a time, "
-            f"{shown(min(d[x][0] for x in ('m', 'q', 'i', 't2', 'j65', 'j113')))} to "
-            f"{shown(max(d[x][0] for x in ('m', 'q', 'i', 't2', 'j65', 'j113')))} with thinking on and {shown(off)} "
-            f"with it off; with the server full, {shown(two)} at two requests in flight and {shown(four)} at four.")),
+            f"{shown(min(d[x][0] for x in ons))} to {shown(max(d[x][0] for x in ons))} with thinking on and "
+            f"{both('off', 'soff')} with it off; with the server full, {shown(two)} at two requests in flight and "
+            f"{both('c4', 's4')} at four.")),
         para("Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no speculation within one",
              "run, so two rows from different runs are not a test of one against the other. A rate is a response's",
              "tokens over its decode time, prompt processing left out, and each prompt weighs the same. With",
@@ -347,15 +361,15 @@ def page(f: dict) -> str:
         para("In these results, \"shown\" means that a phase's registered test passed, and \"not shown\" does not",
              "mean equal. Intervals are corrected within one question, not across questions or phases."),
         "\n".join([
-            para("**With thinking off, and with two or four requests in flight, the new MTP layer at depth 2 was",
-                 "the fastest setting run.** Against no speculation, Phase R measured",
-                 f"{shown(off)} times the rate with thinking off, over {100 - f['left_out']} of the 100 prompts. With",
-                 f"thinking on and the server full, it measured {shown(two)} times at two requests in flight and",
+            para("**With thinking off, and with two or four requests in flight, the setting is the new MTP layer",
+                 "at depth 2.** Phase R chose it. Against no speculation it measured",
+                 f"{shown(off)} times the rate with thinking off, over {100 - f['left_out']} of the 100 prompts, and,",
+                 f"with thinking on and the server full, {shown(two)} times at two requests in flight and",
                  f"{shown(four)} at four. Depth 1, with either MTP layer, was shown more than 2 % slower than depth 2",
-                 "in all three cases. Depth 3, llama.cpp's default, was not run. These are for temperature 0, prompts",
-                 "of Phase H's kind and responses of up to 2,048 tokens. Other numbers in flight, and thinking off",
-                 "with more than one request in flight, were not measured. [R](docs/phases/r.md)",
-                 initial="- ", indent="  "),
+                 "in all three cases. Depth 3, llama.cpp's default, was not in that run; Phase S ran it on other",
+                 "prompts ([draft depth](#draft-depth)). These are for temperature 0, prompts of Phase H's kind and",
+                 "responses of up to 2,048 tokens. Other numbers in flight, and thinking off with more than one request in flight, were not",
+                 "measured. [R](docs/phases/r.md)", initial="- ", indent="  "),
             para("**On long prompts MTP at depth 2 decodes faster but takes longer to read the prompt.** At 65,536",
                  f"and 113,664 tokens it decoded {shown(jx)} times as fast as without speculation, and the prompt",
                  f"took {shown(pr1)} and {shown(pr2)} times as long. By calculation, with no prompt reused, a request",
@@ -381,6 +395,12 @@ def page(f: dict) -> str:
             f"1 to 5: {', '.join(shown(new[n][0]) for n in (1, 2, 3, 4, 5))}. Older layer, depths 1 to 3: "
             f"{', '.join(shown(old[n][0]) for n in (1, 2, 3))}.")),
         f"Phase M: 100 prompts, responses of up to 512 tokens, {level(f['m_level'])} % intervals.",
+        para("The choice was made and then measured on the same 100 prompts. Phase S ran depths 1, 2 and 3 on 100",
+             "others, and with one request at a time depth 2 is borne out on them, thinking on and off: depth 1 was",
+             "shown more than 2 % slower than it, and it was not shown more than 2 % slower than depth 3. With",
+             "thinking on it was also shown not more than 2 % slower than depth 3. With thinking off it was not:",
+             f"depth 3's estimate was higher, {s3} against {s2} times no speculation. With two and four requests in",
+             "flight the new prompts did not decide the depth, and the setting stays. [S](docs/phases/s.md)"),
         "### Power limit",
         para(f"At 350 W, depth 2 kept {p350[0]:.3f} of its rate at 420 W and used {shown(p350[3])} of the energy per",
              f"token; at 220 W, {shown(p220[0])} and {shown(p220[3])}. At every limit it was faster than no",
@@ -410,26 +430,28 @@ def page(f: dict) -> str:
              "0.001. Phase P ran one of Phase N's comparisons again, and Phase R three of Phase P's; they agreed",
              "within 0.007 and 0.003."),
             (f"The prompts are MT-Bench's 40 first turns, 100 prompts from dolly, GSM8K and HumanEval "
-             f"({s['lengths'][0]} to", f"{s['lengths'][2]} tokens long, median {s['lengths'][1]}) and eight long",
-             "documents. Phases H, M, I, K, N, P, Q and R all ran the same 100 prompts, and no set was held out."),
+             f"({s['lengths'][0]} to", f"{s['lengths'][2]} tokens long, median {s['lengths'][1]}), 100 more from the",
+             "same three sources that Phase S ran, and eight long documents. Phases H, M, I, K, N, P, Q and R all ran",
+             "the same first 100. Only the draft depth, at temperature 0, was tested on prompts held out."),
             ("In Phase Q, which sampled at the model file's defaults, the settings compared sent each prompt with one",
              "seed, and each setting gave it the same response in every block. Its intervals therefore cover timing",
              "and the choice of prompts, not what another seed would give."),
             ("Within a response MTP was fastest at the start, so prompts with shorter responses may show a larger",
              "gain; Phases M and K cannot separate this from the kind of prompt."),
-            ("MTP changed the generated text, so the rates compare different responses. Only Phases N, P and R",
+            ("MTP changed the generated text, so the rates compare different responses. Only Phases N, P, R and S",
              "graded any of it, and no verdict reads the grades."),
             ("For Phases L1 to B, the order of registration and run rests on commit times set on the author's",
-             "machine. From Phase D on, each registration was merged on GitHub before its run."))),
+             "machine. From Phase D on, each registration was merged on GitHub before its first run. Phase S's note",
+             "on why it ran again was merged after its second run."))),
         "[The full list](docs/limitations.md).",
         "## How to recompute",
         para("No GPU is needed to recompute a report from its run records. Clone the whole history, then, for",
-             "Phase R:"),
+             "Phase S:"),
         "\n".join(["```sh",
                    "git clone https://github.com/thc1006/qwen4-speculative-decoding-rtx3090",
                    "cd qwen4-speculative-decoding-rtx3090",
-                   f"python3 analysis/r_report.py results/{R_RUN.name} |",
-                   f"  diff - analysis/r_report_{R_RUN.name}.md",
+                   f"python3 analysis/s_report.py results/{S_RUN.name} |",
+                   f"  diff - analysis/s_report_{S_RUN.name}.md",
                    "```"]),
         para("No output means the report matches. The script uses only the standard library and git, and was run",
              "here with Python 3.13. See [every report's command](docs/reproduce.md) and what running a phase again",
@@ -457,7 +479,7 @@ def page(f: dict) -> str:
             "|---|---|",
             "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W unless a phase set it |",
             f"| Host | {f['host']} |",
-            "| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R) |",
+            "| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R, S) |",
             "| Weights | `unsloth/Qwen4-35B-A3B-GGUF`, UD-IQ4_XS: 20.5 GB on the card and an 11.5 GB n-gram table read "
             "by the CPU |"]),
         para(f"{anchors('other-measurements')}[Revisions, hashes, compiler and CPU pinning](docs/host.md). Earlier",

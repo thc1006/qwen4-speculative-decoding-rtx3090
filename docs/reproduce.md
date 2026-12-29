@@ -70,6 +70,7 @@ tree.
 | [`q_more_q1_20261224_162816.md`](../analysis/q_more_q1_20261224_162816.md) | `python3 analysis/q_more.py results/q1_20261224_162816` |
 | [`r_predictions_output.md`](../analysis/r_predictions_output.md) | `python3 analysis/r_predictions.py` |
 | [`r_report_r1_20261227_091754.md`](../analysis/r_report_r1_20261227_091754.md) | `python3 analysis/r_report.py results/r1_20261227_091754` |
+| [`s_report_s1_20261229_032951.md`](../analysis/s_report_s1_20261229_032951.md) | `python3 analysis/s_report.py results/s1_20261229_032951` |
 | [`s_predictions_output.md`](../analysis/s_predictions_output.md) | `python3 analysis/s_predictions.py` |
 
 Phases G and J read prompt files that `bench/g_prompts.py` builds into
@@ -86,26 +87,26 @@ reads is missing.
 Running a phase again needs more than the repository holds, and the drivers
 check for most of it and stop without it. The main things are these. The
 llama.cpp builds: `build_llamacpp.sh`, `bench/build_pr33778.sh` for the #33778
-tree (checked by its tree id) and, for Phases N, P, Q and R, upstream
+tree (checked by its tree id) and, for Phases N, P, Q, R and S, upstream
 4897f0762, made with the steps its
 [record](builds/4897f0762-upstream.PROVENANCE.txt) lists and checked by
 `bench/n_builds.py`. From Phase H on, a driver runs only the builds its phase
 registered, every file at the sha256 their records give and each clone at its
 recorded commit, so a rebuild that does not reproduce them is refused. The
-model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N, P, Q
-and R the new file (built by `bench/fetch_mtp1207.py`), for Phase N Qwen3.6's
+model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N, P, Q, R
+and S the new file (built by `bench/fetch_mtp1207.py`), for Phase N Qwen3.6's
 file (checked by the sha256 Phase N's section gives) and for D1's draft-model
 setting its drafter (`bench/fetch_drafter.sh`). The prompt inputs: for Phases
-H, I, M, K, N, P, Q and R the three sources of Phase H's prompts
+H, I, M, K, N, P, Q, R and S the three sources of Phase H's prompts
 (`bench/h_prompts.py fetch`), and for Phases G and J the books unpacked as
 above and the packages `bench/g_prompts.py check` imports (numpy, PyYAML and
 jinja2). Tools and host: `fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time`
 (B, L2 and L3), a directory `~/dev/qwen3.6-speculative-decoding-rtx3090/` for
 the lock file of L1 to L3, A and B, an RTX 3090 with the NVIDIA driver, at
 420 W with +100 MHz graphics and +800 MT/s memory offsets when a driver starts
-(the driver zeroes them itself for G, H, M, I, J, K, N, P, Q and R; those of
-L1 to L3 check the power limit and not the offsets), passwordless `sudo`, an X
-server on display :0 for `nvidia-settings`, and a settings file in the
+(the driver zeroes them itself for G, H, M, I, J, K, N, P, Q, R and S; those
+of L1 to L3 check the power limit and not the offsets), passwordless `sudo`,
+an X server on display :0 for `nvidia-settings`, and a settings file in the
 operator's home directory (`bench/run_a.sh` lines 138 and 139 and the same
 check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`). The
 drivers' checks, in `bench/run_*.sh`, name the rest. The verdict line of the

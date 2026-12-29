@@ -37,6 +37,7 @@ import summary as SUM  # noqa: E402
 import m_results as MR  # noqa: E402
 import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
+import s_results as SRS  # noqa: E402
 from tests import documents as DOC  # noqa: E402
 
 RESULTS = "### Phase K results, "
@@ -629,7 +630,8 @@ class TheTexts(unittest.TestCase):
         self.assertTrue(text.endswith("\n\n" + JRS.texts(J_RUN)["docs/xid_findings.md, Phase J"] + "\n\n" + block
                                       + "\n\n" + self.t["docs/xid_findings.md, Phases N and P"] + "\n\n"
                                       + QR.texts(ROOT / "results" / "q1_20261224_162816")["docs/xid_findings.md, Phase Q"]
-                                      + "\n\n" + RRS.texts()["docs/xid_findings.md, Phase R"] + "\n"))
+                                      + "\n\n" + RRS.texts()["docs/xid_findings.md, Phase R"]
+                                      + "\n\n" + SRS.texts()["docs/xid_findings.md, Phase S"] + "\n"))
         self.assertEqual(text.count("Phase K"), block.count("Phase K"))
 
     def test_no_other_readme_part_names_phase_k(self):
@@ -666,34 +668,38 @@ class TheTexts(unittest.TestCase):
 
 
 class TheLaterPhases(unittest.TestCase):
-    """The parts this script prints that list the phases at stock clocks name Phases N, P, Q and R too, from their
+    """The parts this script prints that list the phases at stock clocks name Phases N, P, Q, R and S too, from their
     runs' records; the status line's date is the latest results' or run's."""
 
     def test_the_phases_at_stock_clocks_are_the_records(self):
-        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P", "Q", "R"])
-        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N, P, Q and R")
-        for run in ("n1_20261216_103002", "p1_20261218_092059", "q1_20261224_162816", "r1_20261227_091754"):
+        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P", "Q", "R", "S"])
+        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N, P, Q, R and S")
+        for run in ("n1_20261216_103002", "p1_20261218_092059", "q1_20261224_162816", "r1_20261227_091754",
+                    "s1_20261228_122242", "s1_20261229_032951"):
             zeroed = {json.loads(f.read_text(encoding="utf-8"))["offsets_zeroed"]
                       for f in (ROOT / "results" / run / "sq1").glob("*__rep*.json")}
             self.assertEqual(zeroed, {"2130,9751"}, run)
 
     def test_the_status_date_is_the_latest_results(self):
-        self.assertEqual(KRS.latest_date(), "2026-12-27")
-        self.assertIn("\n### Phase R results, 2026-12-27\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
-        self.assertTrue(KRS.texts(RUN)["docs/findings.md, the status"].startswith("**Status, 2026-12-27:**"))
-        # the results heading gives the date without Phase R's run, and a run later than every heading counts too
-        with mock.patch.object(KRS.DS, "RUN_OF", {k: v for k, v in KRS.DS.RUN_OF.items() if k != "R"}):
-            self.assertEqual(KRS.latest_date(), "2026-12-27")
-        with mock.patch.object(KRS.DS, "RUN_OF", {**KRS.DS.RUN_OF, "S": "s1_20261229_000000"}):
+        self.assertEqual(KRS.latest_date(), "2026-12-29")
+        self.assertIn("\n### Phase S results, 2026-12-29\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+        self.assertTrue(KRS.texts(RUN)["docs/findings.md, the status"].startswith("**Status, 2026-12-29:**"))
+        # the results heading gives the date without Phase S's run, and a run later than every heading counts too
+        with mock.patch.object(KRS.DS, "RUN_OF", {k: v for k, v in KRS.DS.RUN_OF.items() if k != "S"}):
             self.assertEqual(KRS.latest_date(), "2026-12-29")
+        with mock.patch.object(KRS.DS, "RUN_OF", {**KRS.DS.RUN_OF, "T": "t1_20261230_000000"}):
+            self.assertEqual(KRS.latest_date(), "2026-12-30")
 
     def test_the_counts_of_n_and_p_in_the_crash_parts(self):
         t = KRS.texts(RUN)
-        self.assertIn("576, 8,000, 3,600, 6,400, 6,400 and 9,600 requests",
+        self.assertIn("576, 8,000, 3,600, 6,400, 6,400, 9,600 and 19,200 requests, S's in its two runs.",
                       joined(t["docs/findings.md, the crashes in what it found"]))
         self.assertIn("had no crash in 3,600, 6,400, 6,400 and 9,600 requests and ran no arm with the offsets. Of "
                       "these, 1,600 of Phase P's ran MTP at depth 2 with two or four requests in flight, and 4,800 of "
-                      "Phase R's ran MTP at depth 1 or 2 with two or four.", joined(t["docs/crashes.md, the crashes"]))
+                      "Phase R's ran MTP at depth 1 or 2 with two or four. Phase S, on 100 other prompts on the same "
+                      "build and settings, had no crash in 9,600 requests in either of its two runs, 4,800 of each with "
+                      "MTP at depth 1, 2 or 3 in two or four requests in flight, and ran no arm with the offsets.",
+                      joined(t["docs/crashes.md, the crashes"]))
 
     def test_another_phase_at_stock_clocks(self):
         with mock.patch.object(KRS, "stock_phases", lambda: ["G", "H", "M", "I", "J", "K", "N", "P", "Q"]):
@@ -716,7 +722,7 @@ class TheLaterPhases(unittest.TestCase):
         with mock.patch.object(KRS.DS, "later", lambda: lv):
             with self.assertRaises(SystemExit) as e:
                 KRS.texts(RUN)
-        self.assertIn("a crash or an `-ub` in N, P or R", str(e.exception))
+        self.assertIn("a crash or an `-ub` in N, P, R or S", str(e.exception))
 
 
 class TheTextsRefuse(unittest.TestCase):

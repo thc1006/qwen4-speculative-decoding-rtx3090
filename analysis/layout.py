@@ -9,7 +9,7 @@ from __future__ import annotations
 import posixpath
 import re
 
-PHASES = ("l1", "l2", "l3", "a", "b", "d", "e", "f", "g", "h", "m", "i", "j", "k", "n", "p", "q", "r")
+PHASES = ("l1", "l2", "l3", "a", "b", "d", "e", "f", "g", "h", "m", "i", "j", "k", "n", "p", "q", "r", "s")
 PHASE_FILES = tuple(f"docs/phases/{x}.md" for x in PHASES)
 DOCS = ("docs/findings.md", "docs/settings.md", "docs/phases/README.md", *PHASE_FILES, "docs/crashes.md",
         "docs/limitations.md", "docs/upstream.md", "docs/methods.md", "docs/reproduce.md", "docs/host.md",
@@ -38,6 +38,7 @@ ANCHORS = {
     "p-thinking-off-and-requests-in-flight-on-phase-ns-build": "docs/phases/p.md",
     "q-mtp-at-the-files-default-sampling-on-phase-ns-build": "docs/phases/q.md",
     "r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks": "docs/phases/r.md",
+    "s-the-draft-depth-on-100-prompts-not-used-to-choose-it": "docs/phases/s.md",
     "the-crashes": "docs/crashes.md",
     "what-these-results-do-not-cover": "docs/limitations.md",
     "upstream-llamacpp": "docs/upstream.md",

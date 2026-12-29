@@ -9665,3 +9665,62 @@ second later it read that log. The output file is not the chain's log, so the fi
 call read a file of the run's directory, so by "Stopped runs and reruns" it is run once more, from the start and
 with the same seed. When this was written, none of the run's result files had been opened and no report of it had
 been printed.
+
+### Phase S results, 2026-12-29
+
+Run `results/s1_20261229_032951`, on `a3c7ddc`, after the load pilot
+`results/pilot/sload_20261228_093137` on `7215a7b`, an ancestor of it, which
+the driver's control accepted (`s_control_check.txt`). The registration merged
+on GitHub at 06:23:06 on 2026-12-28; this run's driver started at 03:29:51 on
+2026-12-29, wrote env.txt at 05:55:23 after its preflight, and `RUN_COMPLETE`
+at 15:52:01 (+08:00). Report: `analysis/s_report_s1_20261229_032951.md`
+(`analysis/s_report.py`), as first printed. The host's name is replaced by
+`<host>` in four record files (`HOSTNAME.txt`), and the runner's one file of
+all the records, over GitHub's limit for a file, is left out
+(`ALL_RESULTS.txt`).
+
+**The first run**, `results/s1_20261228_122242`, on `7215a7b`, ran from
+12:22:42 on 2026-12-28 to `RUN_COMPLETE` at 00:49:44 on 2026-12-29. At
+21:56:06, inside its measured window, the session that had started it read the
+output file of its own background task (`ACTIVITY.txt`), so it gets no
+verdicts (`STOPPED.txt`) and none of its rates is scored. The run above is the
+phase's one rerun.
+
+**Requests and crashes.** 9,600 of 9,600 requests counted, no arm-run was run
+again, no server crashed and the kernel log holds no Xid line; the first run
+had no crash either. The known negative held: 0 of 800 judged pairs of arm and
+prompt differ between sub-blocks with one request in flight. With thinking on,
+729 of the 8,000 requests ran to the 2,048-token cap while still reasoning and
+returned no answer: 152 of 1,600 at one request in flight, 287 of 3,200 at two
+and 290 of 3,200 at four.
+
+**Verdicts.** With one request in flight, thinking on and off, the rule gives
+depth 2, and the README's depth 2 is borne out: with thinking on, depth 2 was
+shown not more than 2 % slower than depth 3; with thinking off it was not.
+With two and four requests in flight there is no decision, since at each a
+comparison the rule needs kept fewer than 4 of its 8 sub-blocks. All 17
+predictions that could be scored were correct; 6 could not be, their
+comparisons not judged.
+
+| comparison | thinking on, one at a time | thinking off, one at a time | two in flight | four in flight |
+|---|---|---|---|---|
+| depth 1 over no speculation | 1.3324 (1.3107 to 1.3544) | 1.3563 (1.3319 to 1.3812) | 1.1585 (1.1543 to 1.1627) | 1.0996 (1.0965 to 1.1027) |
+| depth 2 over no speculation | 1.4690 (1.4209 to 1.5188) | 1.5136 (1.4594 to 1.5698) | not judged | 1.1795 (1.1600 to 1.1993) |
+| depth 3 over no speculation | 1.4583 (1.3891 to 1.5308) | 1.5403 (1.4617 to 1.6232) | not judged | 1.1736 (1.1603 to 1.1870) |
+| depth 1 over depth 2 | 0.9070 (0.8938 to 0.9203) | 0.8961 (0.8817 to 0.9107) | not judged | not judged |
+| depth 2 over depth 3 | 1.0074 (0.9915 to 1.0235) | 0.9826 (0.9655 to 1.0001) | not judged | not judged |
+
+Family E's intervals are two-sided 99.58 %; L's and U's two-sided 97.50 %,
+whose ends are the one-sided 98.75 % bounds. With one request in flight they
+are over 99 prompts with thinking on and 95 with it off, 1 and 5 left out. In
+flight, 32 counted collapses, on 5 prompts, removed sub-blocks, and the arm
+without speculation collapsed on 3 of those prompts too (8 collapses, listed).
+With the removed sub-blocks kept in (described, not judged), depth 1 over
+depth 2 is 0.9536 and 0.9336, and depth 2 over depth 3 1.0479 and 1.0044, at
+two and four in flight. Numbers in flight other than one, two and four, and
+thinking off with more than one request in flight, were not measured. No
+setting changes.
+
+**Activity.** `ACTIVITY.txt` records no tool call in the run's measured
+window, no subagent, and 2 SSH logins of the operator's account, at 08:52 and
+15:07. It found no breach of the activity rule.

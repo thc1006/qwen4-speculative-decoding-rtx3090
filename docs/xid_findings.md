@@ -191,3 +191,9 @@ Phase R, at stock clocks and the default `-ub`, on upstream 4897f0762 with
 Phase H's prompts, had no crash in its run (9,600 requests, 4,800 of them with
 MTP and two or four in flight), and the run's kernel log holds no Xid line
 (PREREGISTRATION.md, "Phase R results, 2026-12-27").
+
+Phase S, at stock clocks and the default `-ub`, on upstream 4897f0762 with 100
+prompts other than Phase H's, had no crash in either of its runs (9,600
+requests each, 4,800 of each with MTP and two or four in flight), and neither
+kernel log holds an Xid line (PREREGISTRATION.md, "Phase S results,
+2026-12-29").

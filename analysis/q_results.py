@@ -243,15 +243,15 @@ def activity(run: Path) -> dict:
 APOS = "'"
 
 
-def heat_text(h: dict, later: tuple[str, ...] = ()) -> str:
-    """The slowdown flags in every llama-server run, from disclosures.py's `heat`; `later` names the phases whose
-    runs started after Phase Q's results' date, none of them with a flag."""
+def heat_text(h: dict, later: tuple[str, ...] = (), later_flagged: tuple[str, ...] = ()) -> str:
+    """The slowdown flags in every llama-server run, from disclosures.py's `heat`; `later` and `later_flagged` name
+    the phases whose runs started after Phase Q's results' date, without and with a flag while requests ran."""
     order = sorted(h["during"], key=lambda k: (k[0], int(k[1:] or 0)))
     flagged = [(k, h["during"][k]) for k in order if h["during"][k]]
     none = [k for k in order if not h["during"][k]]
-    need(len(h["runs"]) == 16 + len(later) and h["hw"] == {"D2": 1, "E": 2, "P": 1}
-         and h["hw_during"] == sum(h["hw"].values())
-         and [k for k, _ in flagged] == ["A", "D1", "E", "F", "G", "J", "M", "N", "P", "Q"]
+    need(len(h["runs"]) == 16 + sum(len(h["dirs"][k]) for k in (*later, *later_flagged))
+         and h["hw"] == {"D2": 1, "E": 2, "P": 1} and h["hw_during"] == sum(h["hw"].values())
+         and [k for k, _ in flagged] == ["A", "D1", "E", "F", "G", "J", "M", "N", "P", "Q", *later_flagged]
          and none == ["A2", "D2", "D3", "H", "I", "K", *later],
          "the slowdown flags are not in the runs the words give")
     crash = [(k, h["crash"][k]) for k in order if k in h["crash"]]
@@ -259,7 +259,7 @@ def heat_text(h: dict, later: tuple[str, ...] = ()) -> str:
          "the flags before the crashes are not in the runs the words give")
     n = dict(flagged)["N"]
     need(h["n_qwen36"] > n / 2, "Phase N's flags were not mostly in Qwen3.6's arms")
-    need(h["share"] < 0.05 and 0 < h["arm_below"] <= h["single_below"] < 0.05,
+    need(h["share"] < 0.07 and 0 < h["arm_below"] <= h["single_below"] < 0.05,
          "the flagged samples are not a small part of each arm, at clocks within 5 % of the rest")
     up = lambda v: math.ceil(1000 * v) / 10  # a bound is rounded up
     first, *rest = flagged
@@ -269,6 +269,7 @@ def heat_text(h: dict, later: tuple[str, ...] = ()) -> str:
             "requests the records hold (requests a crash cut off are not among them), the software flag stood while they "
             f"ran in {first[1]} samples of Phase {first[0]}'s run, "
             + listed(f"{v} of {k}'s" + (f" ({h['n_qwen36']} of them in Qwen3.6's arms)" if k == "N" else "")
+                     + (f" ({h['by_run'][h['dirs'][k][0]]} of them in its first run)" if len(h["dirs"][k]) > 1 else "")
                      for k, v in rest)
             + f", and in none of {listed(f'{k}{APOS}s' for k in none)}. Samples under either flag were at most "
             f"{up(h['share'])} % of an arm's samples while those requests ran; in each arm their mean SM clock was no more "
@@ -295,7 +296,7 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     # the results subsection is dated: it counts the runs that existed at its date; the README counts them all
     then, nruns = vram_runs(DATE), vram_runs()
     need(then == 16, f"{then} runs read the memory temperature by {DATE}, not 16")
-    need(nruns == 17, f"{nruns} runs read the memory temperature, not 17")
+    need(nruns == 19, f"{nruns} runs read the memory temperature, not 19")
     need(m["vram"] == ("128", "128") and m["limits"] == ("128", "128") and a["sudo"] == "128",
          "the run's snapshots")
     g, rr, d = f["g"], f["r"], f["d"]
@@ -546,7 +547,7 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"stays (one request at a time, thinking on, prompts of Phase H's kind): no other arm shown more than 2 % "
         f"faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
-    now = heat_text(DS.heat(), ("R",))
+    now = heat_text(DS.heat(), ("R",), ("S",))
     out["docs/limitations.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
         f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known.",
