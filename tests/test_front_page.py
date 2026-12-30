@@ -221,6 +221,34 @@ class TheFigures(unittest.TestCase):
         def limit(d):
             d["power"]["depth 2"][220] = (0.95, *d["power"]["depth 2"][220][1:])
 
+        def depth_3(d):
+            d["new"][3][0] = 1.6
+
+        def others_at_5(d):
+            d["kind"]["closed_qa"][5] = 1.6
+
+        def no_other_past_2(d):
+            for kind, v in d["kind"].items():
+                if kind not in ("code", "math"):
+                    for n in (3, 4, 5):
+                        v[n] = 0.99 * v[2]
+
+        def far_slower(d):
+            d["power"]["depth 2"][220] = (0.80, *d["power"]["depth 2"][220][1:])
+
+        def far_less_energy(d):
+            row = d["power"]["depth 2"][220]
+            d["power"]["depth 2"][220] = (*row[:3], 0.50, *row[4:])
+
+        def baseline_limit(d):
+            d["power"]["no speculation"][220] = (0.95, *d["power"]["no speculation"][220][1:])
+
+        def under_axis(d):
+            d["c2"][1] = 0.9
+
+        def under_axis_depth(d):
+            d["new"][1][1] = 0.9
+
         real = FIG.read()
         for change, words in ((single, "1.4 to 1.5 times"), (crowded, "about 1.2 times"),
                               (deeper, "more than 2 tokens"), (kinds, "code and maths"), (limit, "a tenth slower"),
@@ -228,7 +256,12 @@ class TheFigures(unittest.TestCase):
                               (single_low, "1.4 to 1.5 times"), (crowded_low, "about 1.2 times"),
                               (level_at_5, "more than 2 tokens"), (old_layer, "more than 2 tokens"),
                               (energy, "a tenth slower"), (off_axis, "every interval fits the axis"),
-                              (off_axis_depth, "every interval fits the axis")):
+                              (off_axis_depth, "every interval fits the axis"), (depth_3, "more than 2 tokens"),
+                              (others_at_5, "some others gained a little"),
+                              (no_other_past_2, "some others gained a little"), (far_slower, "a tenth slower"),
+                              (far_less_energy, "a tenth slower"), (baseline_limit, "a tenth slower"),
+                              (under_axis, "every interval fits the axis"),
+                              (under_axis_depth, "every interval fits the axis")):
             d = copy.deepcopy(real)
             change(d)
             with self.subTest(title=words):
