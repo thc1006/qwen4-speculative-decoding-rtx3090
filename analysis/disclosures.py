@@ -1816,11 +1816,11 @@ REPORTS = [
 
 # the scripts outside the standard library: the three below import gguf (the llama.cpp clone's gguf-py) at
 # the top, n_files.py also jinja2; plot.py and e_predictions.py import matplotlib and numpy, and g_more.py
-# loads gguf-py only when it runs (the text names those three apart)
+# loads gguf-py only when it runs (the text names those three apart); make_figure_glyphs.py imports fontTools
 DIAG_GGUF = ("mtp_verify.py", "n_files.py", "p_rows.py")
 OUTSIDE_STDLIB = {"analysis/diag/mtp_verify.py": {"gguf"}, "analysis/diag/n_files.py": {"gguf", "jinja2"},
                   "analysis/diag/p_rows.py": {"gguf"}, "analysis/e_predictions.py": {"numpy"},
-                  "analysis/plot.py": {"matplotlib"}}
+                  "analysis/make_figure_glyphs.py": {"fontTools"}, "analysis/plot.py": {"matplotlib"}}
 
 
 def outside_stdlib() -> dict:
@@ -1903,7 +1903,9 @@ def recompute_texts() -> dict[str, str]:
         para("The analysis and the tests use the standard library alone and run here with Python 3.13, except "
              "`analysis/plot.py`, `analysis/e_predictions.py` and `analysis/g_more.py`, which need the packages in "
              "[`requirements.txt`](requirements.txt); `analysis/g_more.py` also reads the model's first GGUF file "
-             "and the llama.cpp clone's gguf-py. The scripts that read the model files' headers, "
+             "and the llama.cpp clone's gguf-py. `analysis/make_figure_glyphs.py`, which remakes the letter "
+             "shapes the figures are drawn with, needs fontTools, which matplotlib installs. The scripts that read "
+             "the model files' headers, "
              f"{listed(f'`analysis/diag/{n}`' for n in DIAG_GGUF)}, import the llama.cpp clone's gguf-py, and "
              "`analysis/diag/n_files.py` also jinja2. Each "
              "report in the table below is its script's output from the run's committed files, and "

@@ -11,7 +11,9 @@ The analysis and the tests use the standard library alone and run here with
 Python 3.13, except `analysis/plot.py`, `analysis/e_predictions.py` and
 `analysis/g_more.py`, which need the packages in
 [`requirements.txt`](../requirements.txt); `analysis/g_more.py` also reads the
-model's first GGUF file and the llama.cpp clone's gguf-py. The scripts that
+model's first GGUF file and the llama.cpp clone's gguf-py.
+`analysis/make_figure_glyphs.py`, which remakes the letter shapes the figures
+are drawn with, needs fontTools, which matplotlib installs. The scripts that
 read the model files' headers, `analysis/diag/mtp_verify.py`,
 `analysis/diag/n_files.py` and `analysis/diag/p_rows.py`, import the llama.cpp
 clone's gguf-py, and `analysis/diag/n_files.py` also jinja2. Each report in

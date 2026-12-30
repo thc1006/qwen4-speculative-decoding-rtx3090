@@ -4,6 +4,7 @@ front page and the documents resolves. The script stops when a sentence no longe
 those checks has a test here."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -159,6 +160,120 @@ class TheFigures(unittest.TestCase):
                 for form in (f'src="docs/figures/{name}.svg"', f'srcset="docs/figures/{name}_dark.svg"',
                              f'srcset="docs/figures/{name}_narrow.svg"'):
                     self.assertEqual(text.count(form), 1, form)
+
+    def test_the_figures_carry_their_words_as_paths(self):
+        # a <text> element is laid out in the reader's font, and a wider one pushes a label out of its place
+        for f in sorted((ROOT / "docs" / "figures").glob("*.svg")):
+            with self.subTest(file=f.name):
+                svg = f.read_text(encoding="utf-8")
+                self.assertNotRegex(svg, r"<text\b|font-family")
+
+    def test_words_that_run_off_a_figure_stop_it(self):
+        s = FIG.Svg(360)
+        s.text(8, 20, "fits", 14)
+        for x, anchor in ((8, "start"), (20, "end"), (300, "middle")):
+            with self.subTest(anchor=anchor):
+                with self.assertRaises(SystemExit) as e:
+                    s.text(x, 20, "a line far too long for where it is put on a figure this wide", 14, anchor=anchor)
+                self.assertIn("runs off a figure 360 wide", str(e.exception))
+
+    def test_a_title_the_numbers_no_longer_bear_out_stops_the_figures(self):
+        def single(d):
+            d["soff"][0] = 1.6
+
+        def crowded(d):
+            d["c4"][0] = 1.3
+
+        def deeper(d):
+            d["new"][5][0] = 1.6
+
+        def kinds(d):
+            d["kind"]["code"][5] = 1.5
+
+        def maths(d):
+            d["kind"]["math"][5] = 1.5
+
+        def others(d):
+            d["kind"]["closed_qa"][4] = 1.7
+
+        def single_low(d):
+            d["soff"][0] = 1.3
+
+        def crowded_low(d):
+            d["c2"][0] = 1.1
+
+        def level_at_5(d):
+            d["new"][5][0] = d["new"][2][0]
+
+        def old_layer(d):
+            d["old"][3][0] = d["old"][2][0]
+
+        def energy(d):
+            row = d["power"]["depth 2"][220]
+            d["power"]["depth 2"][220] = (*row[:3], 0.75, *row[4:])
+
+        def off_axis(d):
+            d["c2"][2] = 1.7
+
+        def off_axis_depth(d):
+            d["new"][1][2] = 1.7
+
+        def limit(d):
+            d["power"]["depth 2"][220] = (0.95, *d["power"]["depth 2"][220][1:])
+
+        def depth_3(d):
+            d["new"][3][0] = 1.6
+
+        def others_at_5(d):
+            d["kind"]["closed_qa"][5] = 1.6
+
+        def no_other_past_2(d):
+            for kind, v in d["kind"].items():
+                if kind not in ("code", "math"):
+                    for n in (3, 4, 5):
+                        v[n] = 0.99 * v[2]
+
+        def far_slower(d):
+            d["power"]["depth 2"][220] = (0.80, *d["power"]["depth 2"][220][1:])
+
+        def far_less_energy(d):
+            row = d["power"]["depth 2"][220]
+            d["power"]["depth 2"][220] = (*row[:3], 0.50, *row[4:])
+
+        def baseline_limit(d):
+            d["power"]["no speculation"][220] = (0.95, *d["power"]["no speculation"][220][1:])
+
+        def under_axis(d):
+            d["c2"][1] = 0.9
+
+        def under_axis_depth(d):
+            d["new"][1][1] = 0.9
+
+        real = FIG.read()
+        for change, words in ((single, "1.4 to 1.5 times"), (crowded, "about 1.2 times"),
+                              (deeper, "more than 2 tokens"), (kinds, "code and maths"), (limit, "a tenth slower"),
+                              (maths, "code and maths"), (others, "some others gained a little"),
+                              (single_low, "1.4 to 1.5 times"), (crowded_low, "about 1.2 times"),
+                              (level_at_5, "more than 2 tokens"), (old_layer, "more than 2 tokens"),
+                              (energy, "a tenth slower"), (off_axis, "every interval fits the axis"),
+                              (off_axis_depth, "every interval fits the axis"), (depth_3, "more than 2 tokens"),
+                              (others_at_5, "some others gained a little"),
+                              (no_other_past_2, "some others gained a little"), (far_slower, "a tenth slower"),
+                              (far_less_energy, "a tenth slower"), (baseline_limit, "a tenth slower"),
+                              (under_axis, "every interval fits the axis"),
+                              (under_axis_depth, "every interval fits the axis")):
+            d = copy.deepcopy(real)
+            change(d)
+            with self.subTest(title=words):
+                with mock.patch.object(FIG, "read", lambda d=d: d), self.assertRaises(SystemExit) as e:
+                    FIG.files()
+                self.assertIn(words, str(e.exception))
+        # a row of the table that no condition gathers
+        first, rest = FIG.CONDITIONS[0], FIG.CONDITIONS[1:]
+        short = ((first[0], tuple(k for k in first[1] if k != "q")),) + rest
+        with mock.patch.object(FIG, "CONDITIONS", short), self.assertRaises(SystemExit) as e:
+            FIG.files()
+        self.assertIn("every row is in one condition", str(e.exception))
 
     def test_a_report_line_matching_twice_stops_the_figures(self):
         real = FIG.read_report

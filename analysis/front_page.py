@@ -36,6 +36,8 @@ DOI = "10.5281/zenodo.25672528"
 LICENCE = """Code: MIT ([LICENSE](LICENSE)). Measurement data: CC0 1.0
 ([DATA_LICENSE](DATA_LICENSE)). The tokenizer port in `bench/g_prompts.py` follows
 llama.cpp's code: MIT, The ggml authors ([notice](LICENSES/llama.cpp-MIT.txt)).
+The letter shapes in the figures (`analysis/figure_glyphs.json`): DejaVu Sans
+([notice](LICENSES/DejaVu-fonts.txt)).
 The books in `bench/g_sources/` are Project Gutenberg eBooks, with their
 licence in each file. MT-Bench's question file in `bench/prompts/`:
 Apache-2.0, from FastChat ([source note](bench/prompts/MT_BENCH_SOURCE.txt)).
@@ -343,19 +345,22 @@ def page(f: dict) -> str:
              f"thinking on, responses decoded {lo} to {hi} times as fast as without speculation, averaged over",
              "prompts.**"),
         picture("headline", (
-            "Estimates and intervals of the decode rate with MTP at depth 2 over the rate without speculation, log "
-            "scale. Estimates: one request at a time, "
-            f"{shown(min(d[x][0] for x in ons))} to {shown(max(d[x][0] for x in ons))} with thinking on and "
-            f"{both('off', 'soff')} with it off; with the server full, {shown(two)} at two requests in flight and "
-            f"{both('c4', 's4')} at four.")),
-        para("Each row sets MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no speculation within one",
-             "run, so two rows from different runs are not a test of one against the other. Rows marked \"other",
-             "prompts\" are Phase S's, on 100 prompts not used to choose the depth. A rate is a response's",
-             "tokens over its decode time, prompt processing left out, and each prompt weighs the same. With",
-             "requests in flight it is the whole server's rate while it was full, and its interval, which covers",
-             "only variation between repeats of the same prompts, is narrow for that reason. Intervals are at",
-             f"{level(f['levels'][0])} to {level(f['levels'][1])} %.",
-             "See [the numbers](docs/figures/numbers.md) and [the findings in full](docs/findings.md)."),
+            "With one request at a time, Qwen4 decoded 1.4 to 1.5 times as fast with MTP as without speculation. "
+            f"Estimates with MTP at depth 2: one request at a time, {shown(min(d[x][0] for x in ons))} to "
+            f"{shown(max(d[x][0] for x in ons))} "
+            f"with thinking on and {both('off', 'soff')} with it off; with the server full, {shown(two)} at two "
+            f"requests in flight and {both('c4', 's4')} at four.")),
+        para("Each line in the figure compares MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no",
+             "speculation within one run, so two lines from different runs are not a test of one against the other.",
+             "Where a later phase measured a setup again, the figure draws it once. The lines for one request at a",
+             "time with thinking on differ in response length, sampling, llama.cpp build, prompt length and prompts,",
+             "and [the numbers](docs/figures/numbers.md) list each with its phase; Phase S's prompts are 100 that were not used",
+             "to choose the depth. A rate is a",
+             "response's tokens over its decode time, prompt processing left out, and each prompt weighs the same.",
+             "With requests in flight it is the whole server's rate while it was full, and its interval, which",
+             "covers only variation between repeats of the same prompts, is narrow for that reason. Intervals are",
+             f"at {level(f['levels'][0])} to {level(f['levels'][1])} %.",
+             "See also [the findings in full](docs/findings.md)."),
         para("Weighted by tokens instead of by prompt the gain is smaller: in Phase Q, at the file's default",
              f"sampling, {s['rates']['base']:.0f} tok/s without MTP and {s['rates']['mtp']:.0f} with it,",
              f"{f['pooled']:.2f} times."),
@@ -392,8 +397,10 @@ def page(f: dict) -> str:
              "not shown more than 2 % slower than the fastest, and that is 2. llama.cpp's default depth is 3, so it",
              "has to be set. [M](docs/phases/m.md)"),
         picture("depth", (
-            "Intervals of the decode rate over no speculation by MTP draft depth, log scale. New MTP layer, depths "
-            f"1 to 5: {', '.join(shown(new[n][0]) for n in (1, 2, 3, 4, 5))}. Older layer, depths 1 to 3: "
+            "On average, drafting beyond 2 tokens added little, or lost speed; code and maths prompts still gained "
+            "up to depth 5, and some others gained a little up to depth 3 or 4. Decode rate over no speculation by "
+            f"MTP draft depth: new MTP layer, depths 1 to 5: {', '.join(shown(new[n][0]) for n in (1, 2, 3, 4, 5))}. "
+            "Older layer, depths 1 to 3: "
             f"{', '.join(shown(old[n][0]) for n in (1, 2, 3))}.")),
         f"Phase M: 100 prompts, responses of up to 512 tokens, {level(f['m_level'])} % intervals.",
         para("The choice was made and then measured on the same 100 prompts. Phase S ran depths 1, 2 and 3 on 100",
@@ -409,7 +416,9 @@ def page(f: dict) -> str:
              f"speculation and took less energy per token, {shown(f['k_base'])} times as much at 420 W. The energy is",
              "the board's alone, read from NVML with no external meter, in one session. [K](docs/phases/k.md)"),
         picture("power", (
-            "Two line charts over power limits of 220 to 420 W, each value relative to 420 W. At 220 W, decode rate "
+            "At a 220 W limit, about a tenth slower and a third less energy per token than at 420 W. Two line charts "
+            "over power limits of 220 to 420 W, each value relative to 420 W, one request at a time with thinking on "
+            "and responses up to 512 tokens. At 220 W, decode rate "
             f"is {shown(p220[0])} with MTP at depth 2 and {shown(d['power']['no speculation'][220][0])} without "
             f"speculation; board energy per token is {shown(p220[3])} and "
             f"{shown(d['power']['no speculation'][220][3])}.")),

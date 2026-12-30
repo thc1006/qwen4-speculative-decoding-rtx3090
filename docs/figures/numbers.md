@@ -38,6 +38,21 @@ Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_
 | older | 2 | 1.3857 | 1.3463 to 1.4261 |
 | older | 3 | 1.3016 | 1.2551 to 1.3499 |
 
+By kind of prompt, the new layer over no speculation, each the mean over the kind's prompts:
+
+| kind | depth 1 | depth 2 | depth 3 | depth 4 | depth 5 |
+|---|---|---|---|---|---|
+| brainstorming | 1.2251 | 1.2562 | 1.2287 | 1.1688 | 1.0978 |
+| classification | 1.2733 | 1.4279 | 1.3823 | 1.3590 | 1.2990 |
+| closed QA | 1.3112 | 1.5250 | 1.5592 | 1.5873 | 1.5601 |
+| code | 1.3819 | 1.6665 | 1.8384 | 1.8880 | 1.9254 |
+| creative writing | 1.2046 | 1.2619 | 1.2367 | 1.1677 | 1.0936 |
+| general QA | 1.2127 | 1.2657 | 1.2136 | 1.1846 | 1.1066 |
+| information extraction | 1.3146 | 1.4938 | 1.5411 | 1.5003 | 1.4865 |
+| maths | 1.3715 | 1.6400 | 1.7627 | 1.8232 | 1.8574 |
+| open QA | 1.2649 | 1.3807 | 1.3846 | 1.3672 | 1.2946 |
+| summarization | 1.3027 | 1.4910 | 1.5186 | 1.5557 | 1.4928 |
+
 Source: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md).
 
 ## Figure 3: power limit (Phase K), each arm against itself at 420 W

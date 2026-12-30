@@ -19,7 +19,7 @@ XID = "docs/xid_findings.md"
 # sha256 of the hand-written text (`hand_text`): every document with its printed parts taken out, and the front
 # page's licence section. It replaces README_OUTSIDE_SHA, which froze the same words while they stood in
 # README.md.
-HAND_SHA = "e27021fa2092880522b64f86b0ca9d3baf7afb36f5090db1ecdec7d2fc2dca45"
+HAND_SHA = "a27aab98ee4d6687b5c8ecd201f5ecdb836f2a9b54518342be3dae02025cb90f"
 # sha256 of docs/xid_findings.md with its printed parts taken out.
 XID_SHA = "9cab7066730fa9bb332153caa60ca8457b172f22a62b72e0c042aea2ec1e0f7e"
 
