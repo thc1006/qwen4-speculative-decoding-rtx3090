@@ -73,6 +73,13 @@ def s_row(cond: str) -> list:
         + one("s", r"^### Family E: each depth over no speculation at its condition, ([0-9.]+) % two-sided")
 
 
+# the report's kinds of prompt, and the names the numbers page gives them
+KINDS = {"brainstorming": "brainstorming", "classification": "classification", "closed_qa": "closed QA",
+         "code": "code", "creative_writing": "creative writing", "general_qa": "general QA",
+         "information_extraction": "information extraction", "math": "maths", "open_qa": "open QA",
+         "summarization": "summarization"}
+
+
 def read() -> dict:
     d: dict = {}
     m_base = "baseline-pr33778-mtp1207"
@@ -83,7 +90,7 @@ def read() -> dict:
     # by kind of prompt the report gives each comparison's mean over the kind's prompts, with no interval
     d["kind"] = {kind: {n: one("m", rf"^  - {kind}: .*?spec-mtpe-n{n}-pr33778-mtp1207 against "
                                     rf"baseline-pr33778-mtp1207 {NUM}")[0] for n in (1, 2, 3, 4, 5)}
-                 for kind in ("code", "math")}
+                 for kind in KINDS}
     # Phase Q's report states no level for G; its registration's is 99 %
     d["q"] = one("q", rf"^G spec-mtpe-n2-u4897f07-mtp1207-t1: {NUM} \({NUM} to {NUM}\), faster, eligible$") + [99.0]
     d["i"] = family("i", "spec-mtpe-n2-pr33778-mtp1207", m_base)
@@ -260,7 +267,7 @@ def headline(d: dict, narrow: bool) -> tuple:
     if narrow:
         y = s.lines(8, 24, ["With MTP, Qwen4 decoded", "1.4 to 1.5 times as fast"], 17, bold=True, leading=1.35)
         y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 at once,", "about 1.2 times. MTP at draft depth 2",
-                               "against no speculation, at 420 W."], 13, "mut")
+                               "against no speculation, on an RTX 3090", "at stock clocks and 420 W."], 13, "mut")
         x0, x1, step = 16.0, 336.0, 8.0
     else:
         y = s.lines(8, 26, ["With MTP, Qwen4 decoded 1.4 to 1.5 times as fast"], 20, bold=True)
@@ -312,6 +319,11 @@ def depth(d: dict, narrow: bool) -> tuple:
           "drafting more than 2 tokens added little, or lost speed")
     claim(all(d["kind"][k][n + 1] > d["kind"][k][n] for k in ("code", "math") for n in (2, 3, 4)),
           "code and maths prompts still gained up to depth 5")
+    rest = [(max((2, 3, 4, 5), key=v.get), max(v[3], v[4]) / v[2] - 1)
+            for kind, v in d["kind"].items() if kind not in ("code", "math")]
+    claim(all(best <= 4 and gain < 0.05 for best, gain in rest) and any(best > 2 for best, _ in rest),
+          "some others gained a little up to depth 3 or 4")
+    level = f"{new[2][3]:g} %"
     s = Svg(360 if narrow else 838)
     size = 13 if narrow else 14
     x0, x1 = (78.0, 296.0) if narrow else (170.0, 700.0)
@@ -319,13 +331,16 @@ def depth(d: dict, narrow: bool) -> tuple:
     if narrow:
         y = s.lines(8, 24, ["On average, drafting past 2 tokens", "added little, or lost speed"], 16, bold=True,
                     leading=1.35)
-        y = s.lines(8, y + 2, ["MTP by draft depth, 100 prompts, one", "request at a time, thinking on, up to",
-                               "512 tokens. Code and maths prompts", "still gained up to depth 5."], 13, "mut")
+        y = s.lines(8, y + 2, ["MTP decode rate by draft depth, 100", "prompts, one request at a time, thinking",
+                               "on, up to 512 tokens, RTX 3090 at stock", f"clocks, 420 W. Bars: {level} intervals.",
+                               "Code and maths prompts still gained up", "to depth 5, some others a little to 3 or 4."],
+                    13, "mut")
     else:
         y = s.lines(8, 26, ["On average, drafting beyond 2 tokens added little, or lost speed"], 20, bold=True)
-        y = s.lines(8, y + 2, ["MTP by draft depth against no speculation: 100 prompts of ten kinds, one request at a "
-                               "time, thinking on,", "responses up to 512 tokens. Code and maths prompts were the "
-                               "exception and still gained up to depth 5."], 13.5, "mut")
+        y = s.lines(8, y + 2, ["MTP decode rate by draft depth against no speculation: 100 prompts of ten kinds, one "
+                               "request at a time,", "thinking on, responses up to 512 tokens, RTX 3090 at stock clocks "
+                               f"and 420 W. Bars: {level} intervals.", "Code and maths prompts still gained up to "
+                               "depth 5; some others gained a little up to depth 3 or 4."], 13.5, "mut")
     ky = y + 4
     s.dot(14, ky - 5, "a", 5)
     s.text(26, ky, "MTP layer of 2026-12-07 (new file)", size)
@@ -371,12 +386,13 @@ def power(d: dict, narrow: bool) -> tuple:
         y = s.lines(8, 24, ["At 220 W instead of 420 W: a tenth", "slower, a third less energy per token"], 15,
                     bold=True, leading=1.35)
         y = s.lines(8, y + 2, ["Each arm against itself at 420 W, one", "request at a time, thinking on, up to",
-                               "512 tokens. Energy is the card's own", "counter: board only."], 13, "mut")
+                               "512 tokens, RTX 3090 at stock clocks.", "Energy is the card's own counter, board",
+                               f"only. Upright bars: {d['k_level']:g} % intervals."], 13, "mut")
     else:
         y = s.lines(8, 26, ["At a 220 W limit: a tenth slower, a third less energy per token"], 20, bold=True)
         y = s.lines(8, y + 2, ["Each arm against itself at 420 W; one request at a time, thinking on, responses up to "
-                               "512 tokens.", "Energy per token is from the card's own counter: board only."], 13.5,
-                    "mut")
+                               "512 tokens,", "RTX 3090 at stock clocks. Energy per token is from the card's own "
+                               f"counter: board only. Upright bars: {d['k_level']:g} % intervals."], 13.5, "mut")
     ky = y + 4
     s.dot(14, ky - 5, "a", 5)
     s.text(26, ky, "MTP, depth 2", size)
@@ -416,6 +432,8 @@ def power(d: dict, narrow: bool) -> tuple:
         ends = sorted(((d["power"][arm][220][idx], role) for arm, role in (("no speculation", "b"), ("depth 2", "a"))),
                       reverse=True)
         for (v, role), dy in zip(ends, (-1, 11)):
+            w = width(f"{v:.2f}", size, True)
+            s.cover(px(220) - 9 - w, py(v) + dy - size * 0.78, w + 2, size * 0.84)
             s.text(px(220) - 8, py(v) + dy, f"{v:.2f}", size, role, "end", True)
     return s, panels[-1][3] + 46
 
@@ -450,7 +468,7 @@ def tables(d: dict) -> str:
             out.append(f"| {text} | {n} | {v:.4f} | {lo:.4f} to {hi:.4f} |")
     out += ["", "By kind of prompt, the new layer over no speculation, each the mean over the kind's prompts:", "",
             "| kind | depth 1 | depth 2 | depth 3 | depth 4 | depth 5 |", "|---|---|---|---|---|---|"]
-    for kind, text in (("code", "code"), ("math", "maths")):
+    for kind, text in KINDS.items():
         out.append(f"| {text} | " + " | ".join(f"{d['kind'][kind][n]:.4f}" for n in (1, 2, 3, 4, 5)) + " |")
     out += ["", f"Source: [`{REPORTS['m']}`](../../{REPORTS['m']}).", "",
             "## Figure 3: power limit (Phase K), each arm against itself at 420 W", "",

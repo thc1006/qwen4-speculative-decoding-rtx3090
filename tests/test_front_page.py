@@ -190,18 +190,57 @@ class TheFigures(unittest.TestCase):
         def kinds(d):
             d["kind"]["code"][5] = 1.5
 
+        def maths(d):
+            d["kind"]["math"][5] = 1.5
+
+        def others(d):
+            d["kind"]["closed_qa"][4] = 1.7
+
+        def single_low(d):
+            d["soff"][0] = 1.3
+
+        def crowded_low(d):
+            d["c2"][0] = 1.1
+
+        def level_at_5(d):
+            d["new"][5][0] = d["new"][2][0]
+
+        def old_layer(d):
+            d["old"][3][0] = d["old"][2][0]
+
+        def energy(d):
+            row = d["power"]["depth 2"][220]
+            d["power"]["depth 2"][220] = (*row[:3], 0.75, *row[4:])
+
+        def off_axis(d):
+            d["c2"][2] = 1.7
+
+        def off_axis_depth(d):
+            d["new"][1][2] = 1.7
+
         def limit(d):
             d["power"]["depth 2"][220] = (0.95, *d["power"]["depth 2"][220][1:])
 
         real = FIG.read()
         for change, words in ((single, "1.4 to 1.5 times"), (crowded, "about 1.2 times"),
-                              (deeper, "more than 2 tokens"), (kinds, "code and maths"), (limit, "a tenth slower")):
+                              (deeper, "more than 2 tokens"), (kinds, "code and maths"), (limit, "a tenth slower"),
+                              (maths, "code and maths"), (others, "some others gained a little"),
+                              (single_low, "1.4 to 1.5 times"), (crowded_low, "about 1.2 times"),
+                              (level_at_5, "more than 2 tokens"), (old_layer, "more than 2 tokens"),
+                              (energy, "a tenth slower"), (off_axis, "every interval fits the axis"),
+                              (off_axis_depth, "every interval fits the axis")):
             d = copy.deepcopy(real)
             change(d)
             with self.subTest(title=words):
                 with mock.patch.object(FIG, "read", lambda d=d: d), self.assertRaises(SystemExit) as e:
                     FIG.files()
                 self.assertIn(words, str(e.exception))
+        # a row of the table that no condition gathers
+        first, rest = FIG.CONDITIONS[0], FIG.CONDITIONS[1:]
+        short = ((first[0], tuple(k for k in first[1] if k != "q")),) + rest
+        with mock.patch.object(FIG, "CONDITIONS", short), self.assertRaises(SystemExit) as e:
+            FIG.files()
+        self.assertIn("every row is in one condition", str(e.exception))
 
     def test_a_report_line_matching_twice_stops_the_figures(self):
         real = FIG.read_report

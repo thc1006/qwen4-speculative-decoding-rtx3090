@@ -354,7 +354,7 @@ def page(f: dict) -> str:
              "speculation within one run, so two lines from different runs are not a test of one against the other.",
              "Where a later phase measured a setup again, the figure draws it once. The lines for one request at a",
              "time with thinking on differ in response length, sampling, llama.cpp build, prompt length and prompts,",
-             "and [the numbers](docs/figures/numbers.md) name each one; Phase S's prompts are 100 that were not used",
+             "and [the numbers](docs/figures/numbers.md) list each with its phase; Phase S's prompts are 100 that were not used",
              "to choose the depth. A rate is a",
              "response's tokens over its decode time, prompt processing left out, and each prompt weighs the same.",
              "With requests in flight it is the whole server's rate while it was full, and its interval, which",
@@ -398,7 +398,7 @@ def page(f: dict) -> str:
              "has to be set. [M](docs/phases/m.md)"),
         picture("depth", (
             "On average, drafting beyond 2 tokens added little, or lost speed; code and maths prompts still gained "
-            "up to depth 5. Decode rate over no speculation by "
+            "up to depth 5, and some others gained a little up to depth 3 or 4. Decode rate over no speculation by "
             f"MTP draft depth: new MTP layer, depths 1 to 5: {', '.join(shown(new[n][0]) for n in (1, 2, 3, 4, 5))}. "
             "Older layer, depths 1 to 3: "
             f"{', '.join(shown(old[n][0]) for n in (1, 2, 3))}.")),

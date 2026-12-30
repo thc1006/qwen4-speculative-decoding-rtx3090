@@ -41,13 +41,13 @@ Each line in the figure compares MTP at depth 2, with Qwen's MTP layer of
 runs are not a test of one against the other. Where a later phase measured a
 setup again, the figure draws it once. The lines for one request at a time
 with thinking on differ in response length, sampling, llama.cpp build, prompt
-length and prompts, and [the numbers](docs/figures/numbers.md) name each one;
-Phase S's prompts are 100 that were not used to choose the depth. A rate is a
-response's tokens over its decode time, prompt processing left out, and each
-prompt weighs the same. With requests in flight it is the whole server's rate
-while it was full, and its interval, which covers only variation between
-repeats of the same prompts, is narrow for that reason. Intervals are at 98.33
-to 99.58 %. See also [the findings in full](docs/findings.md).
+length and prompts, and [the numbers](docs/figures/numbers.md) list each with
+its phase; Phase S's prompts are 100 that were not used to choose the depth. A
+rate is a response's tokens over its decode time, prompt processing left out,
+and each prompt weighs the same. With requests in flight it is the whole
+server's rate while it was full, and its interval, which covers only variation
+between repeats of the same prompts, is narrow for that reason. Intervals are
+at 98.33 to 99.58 %. See also [the findings in full](docs/findings.md).
 
 Weighted by tokens instead of by prompt the gain is smaller: in Phase Q, at
 the file's default sampling, 126 tok/s without MTP and 169 with it, 1.34
@@ -98,7 +98,7 @@ that is 2. llama.cpp's default depth is 3, so it has to be set.
 <picture>
   <source media="(max-width: 600px), (min-width: 768px) and (max-width: 900px)" srcset="docs/figures/depth_narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/depth_dark.svg">
-  <img alt="On average, drafting beyond 2 tokens added little, or lost speed; code and maths prompts still gained up to depth 5. Decode rate over no speculation by MTP draft depth: new MTP layer, depths 1 to 5: 1.28, 1.43, 1.45, 1.44, 1.39. Older layer, depths 1 to 3: 1.30, 1.39, 1.30." src="docs/figures/depth.svg" width="838">
+  <img alt="On average, drafting beyond 2 tokens added little, or lost speed; code and maths prompts still gained up to depth 5, and some others gained a little up to depth 3 or 4. Decode rate over no speculation by MTP draft depth: new MTP layer, depths 1 to 5: 1.28, 1.43, 1.45, 1.44, 1.39. Older layer, depths 1 to 3: 1.30, 1.39, 1.30." src="docs/figures/depth.svg" width="838">
 </picture>
 </a>
 
