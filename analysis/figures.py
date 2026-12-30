@@ -80,6 +80,10 @@ def read() -> dict:
     d["old"] = {n: one("m", rf"^- spec-mtpe-n{n}-pr33778 against baseline-pr33778: {NUM} \({NUM} to {NUM}, {NUM} %\)")
                 for n in (1, 2, 3)}
     d["m"] = d["new"][2]
+    # by kind of prompt the report gives each comparison's mean over the kind's prompts, with no interval
+    d["kind"] = {kind: {n: one("m", rf"^  - {kind}: .*?spec-mtpe-n{n}-pr33778-mtp1207 against "
+                                    rf"baseline-pr33778-mtp1207 {NUM}")[0] for n in (1, 2, 3, 4, 5)}
+                 for kind in ("code", "math")}
     # Phase Q's report states no level for G; its registration's is 99 %
     d["q"] = one("q", rf"^G spec-mtpe-n2-u4897f07-mtp1207-t1: {NUM} \({NUM} to {NUM}\), faster, eligible$") + [99.0]
     d["i"] = family("i", "spec-mtpe-n2-pr33778-mtp1207", m_base)
@@ -232,11 +236,12 @@ HEAD_ROWS = [  # a group's title, or a row of it: label, key of read(), phase
     ("four in flight", "c4", "R"),
     ("four in flight, other prompts", "s4", "S"),
 ]
-# the first figure's rows: a condition and the experiments of HEAD_ROWS it gathers
+# the first figure's rows: a condition and the setups of HEAD_ROWS it gathers. A setup measured in more than
+# one phase is drawn once, by the run HEAD_ROWS names
 CONDITIONS = (("One request at a time, thinking on", ("m", "q", "i", "t2", "j65", "j113", "son")),
               ("One request at a time, thinking off", ("off", "soff")),
-              ("2 requests at once", ("c2",)),
-              ("4 requests at once", ("c4", "s4")))
+              ("2 requests at once, thinking on", ("c2",)),
+              ("4 requests at once, thinking on", ("c4", "s4")))
 
 
 def span(d: dict, keys) -> str:
@@ -246,7 +251,7 @@ def span(d: dict, keys) -> str:
 
 def headline(d: dict, narrow: bool) -> tuple:
     claim(sorted(k for _, keys in CONDITIONS for k in keys) == sorted(k for _, k, _ in HEAD_ROWS if k),
-          "every experiment is in one condition")
+          "every row is in one condition")
     single = [d[k][0] for _, keys in CONDITIONS[:2] for k in keys]
     crowd = [d[k][0] for k in ("c2", "c4", "s4")]
     claim(1.40 <= min(single) and max(single) < 1.55, "1.4 to 1.5 times as fast with one request at a time")
@@ -255,12 +260,13 @@ def headline(d: dict, narrow: bool) -> tuple:
     if narrow:
         y = s.lines(8, 24, ["With MTP, Qwen4 decoded", "1.4 to 1.5 times as fast"], 17, bold=True, leading=1.35)
         y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 at once,", "about 1.2 times. MTP at draft depth 2",
-                               "against no speculation."], 13, "mut")
+                               "against no speculation, at 420 W."], 13, "mut")
         x0, x1, step = 16.0, 336.0, 8.0
     else:
         y = s.lines(8, 26, ["With MTP, Qwen4 decoded 1.4 to 1.5 times as fast"], 20, bold=True)
-        y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 requests at once, about 1.2 times. "
-                               "MTP at draft depth 2 against no speculation."], 13.5, "mut")
+        y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 requests at once, about 1.2 times.",
+                               "MTP at draft depth 2 against no speculation, on an RTX 3090 at stock clocks and 420 W."],
+                    13.5, "mut")
         x0, x1, step = 330.0, 700.0, 7.0
     top = y + 14
     rows, y = [], top
@@ -272,7 +278,7 @@ def headline(d: dict, narrow: bool) -> tuple:
     bottom = y + 2
     ratio_axis(s, x0, x1, top, bottom, 12 if narrow else 13)
     for label, keys, ytop, h, band in rows:
-        count = "1 experiment" if len(keys) == 1 else f"{len(keys)} experiments"
+        count = "1 setup" if len(keys) == 1 else f"{len(keys)} setups"
         if narrow:
             value = span(d, keys)
             after = 8 + width(value, 16, True) + 10
@@ -291,11 +297,11 @@ def headline(d: dict, narrow: bool) -> tuple:
         for i, key in enumerate(keys):
             v, lo, hi, _ = d[key]
             interval(s, lo, v, hi, first + step * i, x0, x1)
-    foot = ["Each line is one experiment with its confidence interval.",
-            "A rate is averaged over prompts; counted over tokens, the gain is smaller."]
+    foot = ["Each line is one setup with its confidence interval.",
+            "One request: the average over prompts. 2 or 4 at once: the server's total rate while full."]
     if narrow:
-        foot = ["Each line is one experiment with its", "confidence interval. A rate is averaged",
-                "over prompts; counted over tokens, the", "gain is smaller."]
+        foot = ["Each line is one setup with its confidence", "interval. One request: the average over",
+                "prompts. 2 or 4 at once: the server's", "total rate while full."]
     y = s.lines(8, bottom + (44 if narrow else 46), foot, 12 if narrow else 12.5, "mut")
     return s, y - 6
 
@@ -304,19 +310,22 @@ def depth(d: dict, narrow: bool) -> tuple:
     new, old = d["new"], d["old"]
     claim(max(new[n][0] for n in (3, 4, 5)) - new[2][0] <= 0.03 and new[5][0] < new[2][0] and old[3][0] < old[2][0],
           "drafting more than 2 tokens added little, or lost speed")
+    claim(all(d["kind"][k][n + 1] > d["kind"][k][n] for k in ("code", "math") for n in (2, 3, 4)),
+          "code and maths prompts still gained up to depth 5")
     s = Svg(360 if narrow else 838)
     size = 13 if narrow else 14
     x0, x1 = (78.0, 296.0) if narrow else (170.0, 700.0)
     vx = 352 if narrow else 780
     if narrow:
-        y = s.lines(8, 24, ["Drafting more than 2 tokens ahead", "added little, or lost speed"], 16, bold=True,
+        y = s.lines(8, 24, ["On average, drafting past 2 tokens", "added little, or lost speed"], 16, bold=True,
                     leading=1.35)
-        y = s.lines(8, y + 2, ["MTP by draft depth, one request at a", "time, thinking on, responses up to",
-                               "512 tokens."], 13, "mut")
+        y = s.lines(8, y + 2, ["MTP by draft depth, 100 prompts, one", "request at a time, thinking on, up to",
+                               "512 tokens. Code and maths prompts", "still gained up to depth 5."], 13, "mut")
     else:
-        y = s.lines(8, 26, ["Drafting more than 2 tokens ahead added little, or lost speed"], 20, bold=True)
-        y = s.lines(8, y + 2, ["MTP by draft depth against no speculation; one request at a time, thinking on, "
-                               "responses up to 512 tokens."], 13.5, "mut")
+        y = s.lines(8, 26, ["On average, drafting beyond 2 tokens added little, or lost speed"], 20, bold=True)
+        y = s.lines(8, y + 2, ["MTP by draft depth against no speculation: 100 prompts of ten kinds, one request at a "
+                               "time, thinking on,", "responses up to 512 tokens. Code and maths prompts were the "
+                               "exception and still gained up to depth 5."], 13.5, "mut")
     ky = y + 4
     s.dot(14, ky - 5, "a", 5)
     s.text(26, ky, "MTP layer of 2026-12-07 (new file)", size)
@@ -361,12 +370,13 @@ def power(d: dict, narrow: bool) -> tuple:
     if narrow:
         y = s.lines(8, 24, ["At 220 W instead of 420 W: a tenth", "slower, a third less energy per token"], 15,
                     bold=True, leading=1.35)
-        y = s.lines(8, y + 2, ["Each arm against itself at 420 W. Energy", "is the card's own counter, board only."],
-                    13, "mut")
+        y = s.lines(8, y + 2, ["Each arm against itself at 420 W, one", "request at a time, thinking on, up to",
+                               "512 tokens. Energy is the card's own", "counter: board only."], 13, "mut")
     else:
         y = s.lines(8, 26, ["At a 220 W limit: a tenth slower, a third less energy per token"], 20, bold=True)
-        y = s.lines(8, y + 2, ["Each arm against itself at 420 W. Energy per token is from the card's own "
-                               "counter: board only."], 13.5, "mut")
+        y = s.lines(8, y + 2, ["Each arm against itself at 420 W; one request at a time, thinking on, responses up to "
+                               "512 tokens.", "Energy per token is from the card's own counter: board only."], 13.5,
+                    "mut")
     ky = y + 4
     s.dot(14, ky - 5, "a", 5)
     s.text(26, ky, "MTP, depth 2", size)
@@ -412,7 +422,7 @@ def power(d: dict, narrow: bool) -> tuple:
 
 FIGURES = {
     "headline": (headline, "With MTP, Qwen4 decoded 1.4 to 1.5 times as fast, one request at a time"),
-    "depth": (depth, "Drafting more than 2 tokens ahead added little, or lost speed"),
+    "depth": (depth, "On average, drafting beyond 2 tokens added little, or lost speed"),
     "power": (power, "At a 220 W limit, about a tenth slower and a third less energy per token than at 420 W"),
 }
 
@@ -438,6 +448,10 @@ def tables(d: dict) -> str:
     for name, text in (("new", "2026-12-07"), ("old", "older")):
         for n, (v, lo, hi, _) in d[name].items():
             out.append(f"| {text} | {n} | {v:.4f} | {lo:.4f} to {hi:.4f} |")
+    out += ["", "By kind of prompt, the new layer over no speculation, each the mean over the kind's prompts:", "",
+            "| kind | depth 1 | depth 2 | depth 3 | depth 4 | depth 5 |", "|---|---|---|---|---|---|"]
+    for kind, text in (("code", "code"), ("math", "maths")):
+        out.append(f"| {text} | " + " | ".join(f"{d['kind'][kind][n]:.4f}" for n in (1, 2, 3, 4, 5)) + " |")
     out += ["", f"Source: [`{REPORTS['m']}`](../../{REPORTS['m']}).", "",
             "## Figure 3: power limit (Phase K), each arm against itself at 420 W", "",
             f"| arm | limit, W | rate | {d['k_level']:g} % interval | energy per token | {d['k_level']:g} % interval |",

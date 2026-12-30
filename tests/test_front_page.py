@@ -187,12 +187,15 @@ class TheFigures(unittest.TestCase):
         def deeper(d):
             d["new"][5][0] = 1.6
 
+        def kinds(d):
+            d["kind"]["code"][5] = 1.5
+
         def limit(d):
             d["power"]["depth 2"][220] = (0.95, *d["power"]["depth 2"][220][1:])
 
         real = FIG.read()
         for change, words in ((single, "1.4 to 1.5 times"), (crowded, "about 1.2 times"),
-                              (deeper, "more than 2 tokens"), (limit, "a tenth slower")):
+                              (deeper, "more than 2 tokens"), (kinds, "code and maths"), (limit, "a tenth slower")):
             d = copy.deepcopy(real)
             change(d)
             with self.subTest(title=words):

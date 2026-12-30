@@ -345,15 +345,17 @@ def page(f: dict) -> str:
              f"thinking on, responses decoded {lo} to {hi} times as fast as without speculation, averaged over",
              "prompts.**"),
         picture("headline", (
-            "With MTP, Qwen4 decoded 1.4 to 1.5 times as fast as without speculation. Estimates with MTP at depth "
-            f"2: one request at a time, {shown(min(d[x][0] for x in ons))} to {shown(max(d[x][0] for x in ons))} "
+            "With one request at a time, Qwen4 decoded 1.4 to 1.5 times as fast with MTP as without speculation. "
+            f"Estimates with MTP at depth 2: one request at a time, {shown(min(d[x][0] for x in ons))} to "
+            f"{shown(max(d[x][0] for x in ons))} "
             f"with thinking on and {both('off', 'soff')} with it off; with the server full, {shown(two)} at two "
             f"requests in flight and {both('c4', 's4')} at four.")),
-        para("Each line in the figure is one experiment that set MTP at depth 2, with Qwen's MTP layer of",
-             "2026-12-07, against no speculation within one run, so two lines from different runs are not a test of",
-             "one against the other. The experiments with one request at a time and thinking on differ in response",
-             "length, sampling, llama.cpp build, prompt length and prompts, and [the numbers](docs/figures/numbers.md)",
-             "name each one; Phase S's prompts are 100 that were not used to choose the depth. A rate is a",
+        para("Each line in the figure compares MTP at depth 2, with Qwen's MTP layer of 2026-12-07, against no",
+             "speculation within one run, so two lines from different runs are not a test of one against the other.",
+             "Where a later phase measured a setup again, the figure draws it once. The lines for one request at a",
+             "time with thinking on differ in response length, sampling, llama.cpp build, prompt length and prompts,",
+             "and [the numbers](docs/figures/numbers.md) name each one; Phase S's prompts are 100 that were not used",
+             "to choose the depth. A rate is a",
              "response's tokens over its decode time, prompt processing left out, and each prompt weighs the same.",
              "With requests in flight it is the whole server's rate while it was full, and its interval, which",
              "covers only variation between repeats of the same prompts, is narrow for that reason. Intervals are",
@@ -395,7 +397,8 @@ def page(f: dict) -> str:
              "not shown more than 2 % slower than the fastest, and that is 2. llama.cpp's default depth is 3, so it",
              "has to be set. [M](docs/phases/m.md)"),
         picture("depth", (
-            "Drafting more than 2 tokens ahead added little, or lost speed. Decode rate over no speculation by "
+            "On average, drafting beyond 2 tokens added little, or lost speed; code and maths prompts still gained "
+            "up to depth 5. Decode rate over no speculation by "
             f"MTP draft depth: new MTP layer, depths 1 to 5: {', '.join(shown(new[n][0]) for n in (1, 2, 3, 4, 5))}. "
             "Older layer, depths 1 to 3: "
             f"{', '.join(shown(old[n][0]) for n in (1, 2, 3))}.")),
@@ -414,7 +417,8 @@ def page(f: dict) -> str:
              "the board's alone, read from NVML with no external meter, in one session. [K](docs/phases/k.md)"),
         picture("power", (
             "At a 220 W limit, about a tenth slower and a third less energy per token than at 420 W. Two line charts "
-            "over power limits of 220 to 420 W, each value relative to 420 W. At 220 W, decode rate "
+            "over power limits of 220 to 420 W, each value relative to 420 W, one request at a time with thinking on "
+            "and responses up to 512 tokens. At 220 W, decode rate "
             f"is {shown(p220[0])} with MTP at depth 2 and {shown(d['power']['no speculation'][220][0])} without "
             f"speculation; board energy per token is {shown(p220[3])} and "
             f"{shown(d['power']['no speculation'][220][3])}.")),

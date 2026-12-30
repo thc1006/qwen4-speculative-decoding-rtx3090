@@ -32,22 +32,22 @@ fast as without speculation, averaged over prompts.**
 <picture>
   <source media="(max-width: 600px), (min-width: 768px) and (max-width: 900px)" srcset="docs/figures/headline_narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/headline_dark.svg">
-  <img alt="With MTP, Qwen4 decoded 1.4 to 1.5 times as fast as without speculation. Estimates with MTP at depth 2: one request at a time, 1.43 to 1.47 with thinking on and 1.51 with it off; with the server full, 1.22 at two requests in flight and 1.18 to 1.19 at four." src="docs/figures/headline.svg" width="838">
+  <img alt="With one request at a time, Qwen4 decoded 1.4 to 1.5 times as fast with MTP as without speculation. Estimates with MTP at depth 2: one request at a time, 1.43 to 1.47 with thinking on and 1.51 with it off; with the server full, 1.22 at two requests in flight and 1.18 to 1.19 at four." src="docs/figures/headline.svg" width="838">
 </picture>
 </a>
 
-Each line in the figure is one experiment that set MTP at depth 2, with Qwen's
-MTP layer of 2026-12-07, against no speculation within one run, so two lines
-from different runs are not a test of one against the other. The experiments
-with one request at a time and thinking on differ in response length,
-sampling, llama.cpp build, prompt length and prompts, and [the
-numbers](docs/figures/numbers.md) name each one; Phase S's prompts are 100
-that were not used to choose the depth. A rate is a response's tokens over its
-decode time, prompt processing left out, and each prompt weighs the same. With
-requests in flight it is the whole server's rate while it was full, and its
-interval, which covers only variation between repeats of the same prompts, is
-narrow for that reason. Intervals are at 98.33 to 99.58 %. See also [the
-findings in full](docs/findings.md).
+Each line in the figure compares MTP at depth 2, with Qwen's MTP layer of
+2026-12-07, against no speculation within one run, so two lines from different
+runs are not a test of one against the other. Where a later phase measured a
+setup again, the figure draws it once. The lines for one request at a time
+with thinking on differ in response length, sampling, llama.cpp build, prompt
+length and prompts, and [the numbers](docs/figures/numbers.md) name each one;
+Phase S's prompts are 100 that were not used to choose the depth. A rate is a
+response's tokens over its decode time, prompt processing left out, and each
+prompt weighs the same. With requests in flight it is the whole server's rate
+while it was full, and its interval, which covers only variation between
+repeats of the same prompts, is narrow for that reason. Intervals are at 98.33
+to 99.58 %. See also [the findings in full](docs/findings.md).
 
 Weighted by tokens instead of by prompt the gain is smaller: in Phase Q, at
 the file's default sampling, 126 tok/s without MTP and 169 with it, 1.34
@@ -98,7 +98,7 @@ that is 2. llama.cpp's default depth is 3, so it has to be set.
 <picture>
   <source media="(max-width: 600px), (min-width: 768px) and (max-width: 900px)" srcset="docs/figures/depth_narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/depth_dark.svg">
-  <img alt="Drafting more than 2 tokens ahead added little, or lost speed. Decode rate over no speculation by MTP draft depth: new MTP layer, depths 1 to 5: 1.28, 1.43, 1.45, 1.44, 1.39. Older layer, depths 1 to 3: 1.30, 1.39, 1.30." src="docs/figures/depth.svg" width="838">
+  <img alt="On average, drafting beyond 2 tokens added little, or lost speed; code and maths prompts still gained up to depth 5. Decode rate over no speculation by MTP draft depth: new MTP layer, depths 1 to 5: 1.28, 1.43, 1.45, 1.44, 1.39. Older layer, depths 1 to 3: 1.30, 1.39, 1.30." src="docs/figures/depth.svg" width="838">
 </picture>
 </a>
 
@@ -126,7 +126,7 @@ session. [K](docs/phases/k.md)
 <picture>
   <source media="(max-width: 600px), (min-width: 768px) and (max-width: 900px)" srcset="docs/figures/power_narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/power_dark.svg">
-  <img alt="At a 220 W limit, about a tenth slower and a third less energy per token than at 420 W. Two line charts over power limits of 220 to 420 W, each value relative to 420 W. At 220 W, decode rate is 0.89 with MTP at depth 2 and 0.90 without speculation; board energy per token is 0.67 and 0.69." src="docs/figures/power.svg" width="838">
+  <img alt="At a 220 W limit, about a tenth slower and a third less energy per token than at 420 W. Two line charts over power limits of 220 to 420 W, each value relative to 420 W, one request at a time with thinking on and responses up to 512 tokens. At 220 W, decode rate is 0.89 with MTP at depth 2 and 0.90 without speculation; board energy per token is 0.67 and 0.69." src="docs/figures/power.svg" width="838">
 </picture>
 </a>
 

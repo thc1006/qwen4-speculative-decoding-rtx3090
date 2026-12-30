@@ -38,6 +38,13 @@ Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_
 | older | 2 | 1.3857 | 1.3463 to 1.4261 |
 | older | 3 | 1.3016 | 1.2551 to 1.3499 |
 
+By kind of prompt, the new layer over no speculation, each the mean over the kind's prompts:
+
+| kind | depth 1 | depth 2 | depth 3 | depth 4 | depth 5 |
+|---|---|---|---|---|---|
+| code | 1.3819 | 1.6665 | 1.8384 | 1.8880 | 1.9254 |
+| maths | 1.3715 | 1.6400 | 1.7627 | 1.8232 | 1.8574 |
+
 Source: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md).
 
 ## Figure 3: power limit (Phase K), each arm against itself at 420 W
