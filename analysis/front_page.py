@@ -183,10 +183,10 @@ def facts() -> dict:
          and all((datetime.fromisoformat(x["merged"][1]) < datetime.fromisoformat(x["start"])) == (x["phase"] not in early)
                  for x in order), "the registrations merged before their runs are not those from Phase D on")
 
-    # recomputing Phase S gives the committed report with no note: the runner in the tree is the one that ran
+    # recomputing Phase S gives the committed report, with one more line when the runner in the tree is not the one
+    # that ran (tests/test_reports.py checks that it is that line alone)
     ran = json.loads((S_RUN / "sq1" / "manifest.json").read_text(encoding="utf-8"))["runner_sha256"]
-    need(ran == hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest(),
-         "Phase S's report now carries a note about its runner")
+    f["s_runner_changed"] = ran != hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
 
     # host, build and weights, from the page that holds them
     host = doc("docs/host.md")
@@ -455,9 +455,10 @@ def page(f: dict) -> str:
                    f"python3 analysis/s_report.py results/{S_RUN.name} |",
                    f"  diff - analysis/s_report_{S_RUN.name}.md",
                    "```"]),
-        para("No output means the report matches. The script uses only the standard library and git, and was run",
-             "here with Python 3.13. See [every report's command](docs/reproduce.md) and what running a phase again",
-             "needs."),
+        para("The one line it shows says that `bench/retest_runner.py` has changed since Phase S ran; the rest of"
+             " the report matches." if f["s_runner_changed"] else "No output means the report matches.",
+             "The script uses only the standard library and git, and was run here with Python 3.13. See [every",
+             "report's command](docs/reproduce.md) and what running a phase again needs."),
         anchors("continuous-integration") + "\n[CI](docs/ci.md) runs the tests without a GPU.",
         anchors("the-order-of-registrations-and-runs"),
         "## How the measurements are made",

@@ -4,6 +4,7 @@ front page and the documents resolves. The script stops when a sentence no longe
 those checks has a test here."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -100,6 +101,21 @@ class TheFrontPage(unittest.TestCase):
                            timeout=900, env=ENV)
         self.assertEqual(p.returncode, 0, p.stderr.decode("utf-8", "replace")[-600:])
         self.assertEqual(p.stdout.decode("utf-8"), read("README.md"))
+
+    def test_how_to_recompute_says_a_runner_changed_since_phase_s(self):
+        man = FP.S_RUN / "sq1" / "manifest.json"
+        now = hashlib.sha256((ROOT / "bench" / "retest_runner.py").read_bytes()).hexdigest()
+        real = Path.read_text
+        for ran, changed, says in ((now, False, "```\n\nNo output means the report matches."),
+                                   ("0" * 64, True, "The one line it shows says that `bench/retest_runner.py`")):
+            def doctored(path, *args, **kwargs):
+                text = real(path, *args, **kwargs)
+                return re.sub(r'"runner_sha256": "[0-9a-f]+"', f'"runner_sha256": "{ran}"', text) if path == man \
+                    else text
+            with self.subTest(changed=changed), mock.patch.object(Path, "read_text", doctored):
+                f = FP.facts()
+                self.assertEqual(f["s_runner_changed"], changed)
+                self.assertIn(says, FP.page(f))
 
     def test_it_cites_the_concept_doi_and_no_release(self):
         text = read("README.md")
@@ -296,6 +312,31 @@ class TheRefusals(unittest.TestCase):
     def test_an_answer_the_index_no_longer_gives(self):
         self.refused("docs/phases/README.md", "Depth 2 holds:", "Depth 2 does not hold:",
                      "Phase I's answer is not the one the page gives", call=lambda: FP.phase_tables(FP.facts()))
+
+
+class TheOneMachineStatements(unittest.TestCase):
+    """The pages say every measurement ran in one virtual machine; a committed run of the second host ends that."""
+
+    CLAIMS = (("README.md", "No other GPU, host or bare metal"),
+              ("docs/limitations.md", "Every measurement ran in a virtual machine"))
+
+    def stale(self, root: Path) -> list[str]:
+        if not any(root.glob("results/t1_*")):
+            return []
+        return [claim for f, claim in self.CLAIMS if claim in " ".join((root / f).read_text(encoding="utf-8").split())]
+
+    def test_no_page_says_one_virtual_machine_once_the_second_hosts_run_is_committed(self):
+        self.assertEqual(self.stale(ROOT), [])
+
+    def test_the_check_names_the_statements_it_would_find(self):
+        with tempfile.TemporaryDirectory(prefix="qwen4-front-") as d:
+            root = Path(d)
+            (root / "docs").mkdir()
+            for f, claim in self.CLAIMS:
+                (root / f).write_text(claim.replace(" ", "\n", 1) + ".\n", encoding="utf-8")
+            self.assertEqual(self.stale(root), [])
+            (root / "results" / "t1_20270101_000000").mkdir(parents=True)
+            self.assertEqual(self.stale(root), [claim for _, claim in self.CLAIMS])
 
 
 if __name__ == "__main__":

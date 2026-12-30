@@ -795,6 +795,9 @@ RUNNER_ENV=(PATH="$PATH" HOME="$HOME")
 for v in LANG LC_ALL TZ USER; do [ -n "${!v+x}" ] && RUNNER_ENV+=("$v=${!v}"); done
 while IFS= read -r kv; do RUNNER_ENV+=("$kv"); done \
   < <(env | grep -E '^(BENCH_[A-Z0-9_]+|MODEL_[A-Z_]+|LLAMA_SERVER_BIN|PYTHONDONTWRITEBYTECODE)=')
+# D_ENV_ONLY=1: print the runner's environment, NUL-separated, and stop here, before anything touches the
+# host. Phase T's driver on the second host (bench/t_run.py) takes this phase's environment from it.
+if [ "${D_ENV_ONLY:-0}" = 1 ]; then printf '%s\0' "${RUNNER_ENV[@]}"; exit 0; fi
 # how long one observation may take: a clock check, the kernel log, ps
 OBS_TIMEOUT=60
 

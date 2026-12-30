@@ -113,21 +113,23 @@ def parse_record(text: str, tree: str | None = None) -> dict:
             "clone": clone, "tree": got_tree, "files": files, "links": links, "flags": flags}
 
 
-def read_record(want_sha: str | None = None, root: Path = ROOT) -> dict:
+def read_record(want_sha: str | None = None, root: Path = ROOT, rel: str | None = None) -> dict:
     """The build, from the record under `root`, refused unless its sha256 is `want_sha` (when None,
-    the one PREREGISTRATION.md under `root` registers) and its tree the registered one."""
+    the one PREREGISTRATION.md under `root` registers) and its tree the registered one. `rel` names
+    another record of the same build than Phase N's (Phase T's second host)."""
     sha, tree = registered((root / "PREREGISTRATION.md").read_text(encoding="utf-8"))
     want_sha = sha if want_sha is None else want_sha
     if not SHA.fullmatch(want_sha or ""):
         raise RecordError(f"the record's registered sha256 {want_sha!r} is not 64 hex digits")
-    path = root / RECORD_REL
+    rel = RECORD_REL if rel is None else rel
+    path = root / rel
     try:
         raw = path.read_bytes()
     except OSError as e:
-        raise RecordError(f"{RECORD_REL} cannot be read: {e}") from e
+        raise RecordError(f"{rel} cannot be read: {e}") from e
     got = hashlib.sha256(raw).hexdigest()
     if got != want_sha:
-        raise RecordError(f"{RECORD_REL} has sha256 {got}, not the registered {want_sha}")
+        raise RecordError(f"{rel} has sha256 {got}, not the registered {want_sha}")
     return parse_record(raw.decode("utf-8"), tree)
 
 
