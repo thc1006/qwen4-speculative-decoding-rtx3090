@@ -4,6 +4,7 @@ front page and the documents resolves. The script stops when a sentence no longe
 those checks has a test here."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -159,6 +160,45 @@ class TheFigures(unittest.TestCase):
                 for form in (f'src="docs/figures/{name}.svg"', f'srcset="docs/figures/{name}_dark.svg"',
                              f'srcset="docs/figures/{name}_narrow.svg"'):
                     self.assertEqual(text.count(form), 1, form)
+
+    def test_the_figures_carry_their_words_as_paths(self):
+        # a <text> element is laid out in the reader's font, and a wider one pushes a label out of its place
+        for f in sorted((ROOT / "docs" / "figures").glob("*.svg")):
+            with self.subTest(file=f.name):
+                svg = f.read_text(encoding="utf-8")
+                self.assertNotRegex(svg, r"<text\b|font-family")
+
+    def test_words_that_run_off_a_figure_stop_it(self):
+        s = FIG.Svg(360)
+        s.text(8, 20, "fits", 14)
+        for x, anchor in ((8, "start"), (20, "end"), (300, "middle")):
+            with self.subTest(anchor=anchor):
+                with self.assertRaises(SystemExit) as e:
+                    s.text(x, 20, "a line far too long for where it is put on a figure this wide", 14, anchor=anchor)
+                self.assertIn("runs off a figure 360 wide", str(e.exception))
+
+    def test_a_title_the_numbers_no_longer_bear_out_stops_the_figures(self):
+        def single(d):
+            d["soff"][0] = 1.6
+
+        def crowded(d):
+            d["c4"][0] = 1.3
+
+        def deeper(d):
+            d["new"][5][0] = 1.6
+
+        def limit(d):
+            d["power"]["depth 2"][220] = (0.95, *d["power"]["depth 2"][220][1:])
+
+        real = FIG.read()
+        for change, words in ((single, "1.4 to 1.5 times"), (crowded, "about 1.2 times"),
+                              (deeper, "more than 2 tokens"), (limit, "a tenth slower")):
+            d = copy.deepcopy(real)
+            change(d)
+            with self.subTest(title=words):
+                with mock.patch.object(FIG, "read", lambda d=d: d), self.assertRaises(SystemExit) as e:
+                    FIG.files()
+                self.assertIn(words, str(e.exception))
 
     def test_a_report_line_matching_twice_stops_the_figures(self):
         real = FIG.read_report
