@@ -195,9 +195,10 @@ Which of the two offsets matters is not known. [The crashes](docs/crashes.md).
 - Other work ran on the first host beside some phases, including a shell loop
   from another project during Phases L1 to D3; the
   [appendix](PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases)
-  and the phases' errata say what. On the second host, in Phase T, a process
-  not of the run used 10 % or more of the card's shader, encoder or decoder
-  time in 233 of 13,415 samples.
+  and the phases' errata say what. On the second host, in Phase T, NVML's
+  per-process reading gave a process not of the run 10 % or more of the card's
+  shader, encoder or decoder time in 233 of 13,415 samples, 38 of them while a
+  server of the run had 10 % or more too.
 - Each phase's comparisons ran in one session. Phase A was repeated whole a
   day later and agreed within 0.001. Phase P ran one of Phase N's comparisons
   again, and Phase R three of Phase P's; they agreed within 0.007 and 0.003.

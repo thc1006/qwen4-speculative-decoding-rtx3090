@@ -43,9 +43,11 @@
   commits ran; the
   [appendix](../PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases)
   and the phases' errata give what else ran.
-- Other work on the second host. In Phase T a process not of the run used 10 %
-  or more of the card's shader, encoder or decoder time in 233 of 13,415
-  samples ([Phase T](phases/t.md#t-phase-ss-single-request-conditions-on-a-second-host)).
+- Other work on the second host. In Phase T NVML's per-process reading gave a
+  process not of the run 10 % or more of the card's shader, encoder or decoder
+  time in 233 of 13,415 samples, 38 of them while a server of the run had 10 %
+  or more too ([Phase
+  T](phases/t.md#t-phase-ss-single-request-conditions-on-a-second-host)).
 - MT-Bench's 40 first turns, short English prompts, in Phases A and D to F,
   eight documents with one question each in Phases G and J, 100 prompts from
   dolly, GSM8K and HumanEval in Phases H, M, I, K, N, P, Q and R, and 100

@@ -769,7 +769,10 @@ class TheTextsRefuse(unittest.TestCase):
     def test_a_crash_or_a_ub_in_phase_t(self):
         real = KRS.DS.run_records
         for name, change in (("a crash", lambda r: dict(r, crashed=True)),
-                             ("an -ub", lambda r: dict(r, argv=[*r["argv"], "-ub", "128"]))):
+                             ("a retry", lambda r: dict(r, left_for_retry=True)),
+                             ("no answer", lambda r: dict(r, unanswered=True)),
+                             ("an -ub", lambda r: dict(r, argv=[*r["argv"], "-ub", "128"])),
+                             ("an --ubatch-size", lambda r: dict(r, argv=[*r["argv"], "--ubatch-size", "128"]))):
             def doctored(run, change=change):
                 got = real(run)
                 if run != KRS.DS.RUN_OF["T"]:

@@ -175,6 +175,7 @@ def facts() -> dict:
     f["closed_after"] = _seconds(closed) - _seconds(clock(f["env_date"]))
     notes = " ".join((RUN / "HOST_NOTES.txt").read_text(encoding="utf-8").split())
     need("`snap refresh --hold=11h`" in notes, "the snap hold")
+    need("a job of the operator's for another project" in notes, "the job that left the crash reports")
     f["cleared"] = one(r"had left (\d+) crash reports in /var/crash \(written [^)]*\) and (\d+) apport-gtk crash dialogs",
                        notes).groups()
     need("At 21:48 the operator ended those dialogs with SIGTERM and deleted those reports, touching only the account's "
@@ -249,9 +250,9 @@ def texts() -> dict[str, str]:
             "**The host during the run.** `ACTIVITY.txt` records that the operator's machine opened no SSH connection",
             "to it from the driver's start to its end; the connection that started the driver, opened before it,",
             f"stayed open for {f['closed_after']} seconds after the start. No compute process but the run's was on the",
-            f"card. A process not of the run used 10 % or more of the card in {f['other'][0]} of {f['samples']:,}",
-            f"samples, at most {f['other'][1]} %, {f['other'][2]} of them while a server of the run used 10 % or more",
-            "too, within the interference rules."),
+            f"card. NVML's per-process reading gave a process not of the run 10 % or more of the card in {f['other'][0]}",
+            f"of {f['samples']:,} samples, at most {f['other'][1]} %, {f['other'][2]} of them while a server of the run had",
+            "10 % or more too, within the interference rules."),
         para(
             "**Records.** Before the commit, `bench/t_scrub.py` replaced the card's UUID in the run's and the load",
             "pilot's records, and the path of the home directory on the first host in `preflight_tests.txt`, the",
@@ -292,9 +293,9 @@ def texts() -> dict[str, str]:
             "operator's for another project had left on the host; the next pilot passed, and the run started",
             "from it."),
         para(
-            "The driver sampled the host every second. A process not of the run used 10 % or more of the card's",
-            f"shader, encoder or decoder time in {f['other'][0]} of {f['samples']:,} samples,",
-            f"{f['other'][2]} of them while a server of the run did too. The run stayed within the interference rules,",
+            "The driver sampled the host every second. NVML's per-process reading gave a process not of the run 10 % or",
+            f"more of the card's shader, encoder or decoder time in {f['other'][0]} of {f['samples']:,} samples,",
+            f"{f['other'][2]} of them while a server of the run had 10 % or more too. The run stayed within the interference rules,",
             "which allow both at once in at most 5 samples of any 60 s. No compute process but the run's was on the card.",
             "Before the start, a snap refresh",
             "that fell due during the run was held for 11 hours, which needed root. The operator's machine opened no",
@@ -308,8 +309,9 @@ def texts() -> dict[str, str]:
     ])
 
     out["docs/limitations.md, not covered: the second host"] = para(
-        "Other work on the second host. In Phase T a process not of the run used 10 % or more of the card's shader,",
-        f"encoder or decoder time in {f['other'][0]} of {f['samples']:,} samples ([Phase T]({ANCHOR})).",
+        "Other work on the second host. In Phase T NVML's per-process reading gave a process not of the run 10 % or",
+        f"more of the card's shader, encoder or decoder time in {f['other'][0]} of {f['samples']:,} samples,",
+        f"{f['other'][2]} of them while a server of the run had 10 % or more too ([Phase T]({ANCHOR})).",
         initial="- ", indent="  ")
     out["docs/findings.md, what it found, Phase T"] = para(
         "**A second host gave the same depth.** Phase T ran Phase S's single-request conditions on a bare-metal",

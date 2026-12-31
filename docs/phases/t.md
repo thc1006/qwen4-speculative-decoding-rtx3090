@@ -42,15 +42,15 @@ crash dialogs and deleted 93 crash reports that a job of the operator's for
 another project had left on the host; the next pilot passed, and the run
 started from it.
 
-The driver sampled the host every second. A process not of the run used 10 %
-or more of the card's shader, encoder or decoder time in 233 of 13,415
-samples, 38 of them while a server of the run did too. The run stayed within
-the interference rules, which allow both at once in at most 5 samples of any
-60 s. No compute process but the run's was on the card. Before the start, a
-snap refresh that fell due during the run was held for 11 hours, which needed
-root. The operator's machine opened no SSH connection to the host while the
-run ran; the connection that started the run closed 45 seconds after the
-start.
+The driver sampled the host every second. NVML's per-process reading gave a
+process not of the run 10 % or more of the card's shader, encoder or decoder
+time in 233 of 13,415 samples, 38 of them while a server of the run had 10 %
+or more too. The run stayed within the interference rules, which allow both at
+once in at most 5 samples of any 60 s. No compute process but the run's was on
+the card. Before the start, a snap refresh that fell due during the run was
+held for 11 hours, which needed root. The operator's machine opened no SSH
+connection to the host while the run ran; the connection that started the run
+closed 45 seconds after the start.
 
 No setting changes. These figures are for temperature 0, these 100 prompts and
 this host.

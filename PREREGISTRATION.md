@@ -9857,10 +9857,10 @@ thinking on and 95 with it off. No setting changes.
 **The host during the run.** `ACTIVITY.txt` records that the operator's
 machine opened no SSH connection to it from the driver's start to its end; the
 connection that started the driver, opened before it, stayed open for 45
-seconds after the start. No compute process but the run's was on the card. A
-process not of the run used 10 % or more of the card in 233 of 13,415 samples,
-at most 84 %, 38 of them while a server of the run used 10 % or more too,
-within the interference rules.
+seconds after the start. No compute process but the run's was on the card.
+NVML's per-process reading gave a process not of the run 10 % or more of the
+card in 233 of 13,415 samples, at most 84 %, 38 of them while a server of the
+run had 10 % or more too, within the interference rules.
 
 **Records.** Before the commit, `bench/t_scrub.py` replaced the card's UUID in
 the run's and the load pilot's records, and the path of the home directory on
