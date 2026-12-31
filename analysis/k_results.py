@@ -61,7 +61,7 @@ REF = K2.REF
 LOW = min(LIMITS)
 NAME = {a: K2.name(a) for a in ARMS}
 BY_NAME = {v: k for k, v in NAME.items()}
-STOCK = "G, H, M, I, J, K, N, P, Q, R and S"  # the phases at stock clocks, as stock_phases() reads them
+STOCK = "G, H, M, I, J, K, N, P, Q, R, S and T"  # the phases at stock clocks, as stock_phases() reads them
 RATIO = r"([0-9.]+) \[([0-9.]+), ([0-9.]+)\]"
 UNIT = re.compile(r"(\d) (W|MHz|J|C|h|s|%|MiB)\b")
 LESS, MORE, FASTER, SLOWER, NOT = "less energy per token", "more energy per token", "faster", "slower", "not shown"
@@ -358,7 +358,17 @@ def stock_phases() -> list[str]:
     seen.update({ph: {str(r.get("offsets_zeroed")) for _, _, r in DS.later_records(ph)} for ph in later})
     seen["S"] |= {str(r.get("offsets_zeroed")) for _, _, r in DS.run_records(DS.RUN_OF["S"])}  # its first run too
     need(all(v in ({"2130,9751"}, {"None"}) for v in seen.values()), f"an offsets record is mixed: {seen}")
-    return [ph for ph in order if seen[ph] == {"2130,9751"}]
+    return [ph for ph in order if seen[ph] == {"2130,9751"}] + (["T"] if second_host_at_stock() else [])
+
+
+def second_host_at_stock() -> bool:
+    """Phase T's driver never sets the offsets; its env.txt and gpu_state_after.txt read both as 0, through NVML."""
+    run = DS.RES / DS.RUN_OF["T"]
+    cards = [re.search(r"^card: (\{.*\})$", (run / "env.txt").read_text(encoding="utf-8"), re.M).group(1),
+             (run / "gpu_state_after.txt").read_text(encoding="utf-8")]
+    got = {(c["graphics_clock_offset"], c["memory_clock_offset"]) for c in map(json.loads, cards)}
+    need(got == {(0, 0)}, f"the second host's offsets: {got}")
+    return True
 
 
 def latest_date() -> str:
@@ -785,8 +795,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
              f"Energy per token was shown lower from {rest[0]} W down for every arm, and already at {top} W for depths "
              "2 and 3, where the rate fell by less than 2 %.",
              f"The lowest limit run, {LOW} W, took the least energy per token for every arm.",
-             f"No decision follows: later phases keep {REF} W, and running them at a lower limit would need a phase "
-             "registered for it."),
+             f"No decision follows: later phases on the first host keep {REF} W, and running them there at a lower "
+             "limit would need a phase registered for it."),
         para(caveat, scope,
              f"One of the {windows} windows, {NAME[oa]} at {olim} W in one pass, had its counter {oratio} of its "
              f"integral and was left out, so that arm's comparisons at {olim} W rest on three passes.",
@@ -812,6 +822,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     # -- the README's other parts that name Phase K
     stock = stock_phases()
     need(STOCK == listed(stock), f"the phases at stock clocks are {stock}")
+    on_host = listed([p for p in stock if p != "T"])  # those on this study's host, whose card alone is overclocked
     lt = DS.later()
     need(all(lt[ph]["crashed"] == 0 and lt[ph]["ub"] == 0 for ph in DS.LATER), "a crash or an `-ub` in N, P, R or S")
     first = DS.s_first()
@@ -824,12 +835,19 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     flight, rflight = lt["P"]["flight_mtp"], lt["R"]["flight_mtp"]
     need(set(lt["P"]["flight_depths"]) == {"2"} and set(lt["R"]["flight_depths"]) == {"1", "2"},
          "the depths of the MTP requests in flight of Phase P or R")
+    tn = sum(len(r["rows"]) for _, _, r in DS.run_records(DS.RUN_OF["T"]))
+    t_off = {r["arm"] for _, _, r in DS.run_records(DS.RUN_OF["T"]) if r["think"] is False}
+    need(all(any("/4897f076/" in a for a in r["argv"]) for _, _, r in DS.run_records(DS.RUN_OF["T"])),
+         "Phase T's build")
+    need(not any(r.get("crashed") or r.get("left_for_retry") or r.get("unanswered") or "-ub" in r["argv"]
+                 or "--ubatch-size" in r["argv"] for _, _, r in DS.run_records(DS.RUN_OF["T"])),
+         "a crash or an `-ub` in Phase T")
     by = DS.server_builds()
     need(by["N"] == by["P"] == by["R"] == by["S"] == {"4897f0762"}
          and all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES)
          and [ph for ph in DS.PHASES if "pr33778" in by[ph]][0] == "H", "the builds the status names")
     out["docs/findings.md, the clocks"] = para(
-        "**Phases L1 to F ran with the card overclocked.** A service on this host adds 100 MHz to the graphics "
+        "**Phases L1 to F ran with the card overclocked.** A service on the first host adds 100 MHz to the graphics "
         "clock and 800 MT/s to the memory transfer rate at every boot.",
         f"Phases {STOCK} and the zeroed half of one diagnostic replay, in [the crashes](#the-crashes), ran with "
         "both offsets at 0, the card's stock clocks.",
@@ -838,9 +856,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "([erratum](PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).")
     out["docs/findings.md, the status"] = para(
         f"**Status, {latest_date()}:** phases L1 to L3, A, its replication A2, B, D, E, F, G, H, M, I, J, K, N, P, Q, "
-        "R and S have run.",
+        "R, S and T have run.",
         f"Phases {STOCK} ran at stock clocks.",
-        "Phases N, P, Q, R and S ran on upstream llama.cpp 4897f0762, the others on a274a3948, from Phase H also with "
+        "Phases N, P, Q, R, S and T ran on upstream llama.cpp 4897f0762, the others on a274a3948, from Phase H also with "
         "#33778.")
     out["docs/findings.md, what it found"] = para(
         f"**Under power limits from {REF} down to {LOW} W depth 2 stayed the choice; from {rest[0]} W down every arm "
@@ -860,7 +878,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "In a later replay, 44 of 821 prompt requests crashed with the clock offsets and none of 9,147 with both "
         "offsets at 0, although the card ran hotter without them.",
         f"Phases {STOCK}, at stock clocks, had no crash in 576, 3,600, {mf['total']:,}, {ifs['total']:,}, "
-        f"{o['j_total']}, {total:,}, {nn:,}, {pn:,}, {qn:,}, {rn:,} and {sn:,} requests, S's in its two runs. "
+        f"{o['j_total']}, {total:,}, {nn:,}, {pn:,}, {qn:,}, {rn:,}, {sn:,} (over S's two runs) and {tn:,} requests. "
         "[Crashes](#the-crashes)",
         initial="- ", indent="  ")
     out["docs/phases/README.md, the row of phases"] = (
@@ -894,9 +912,13 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"Phase S, on 100 other prompts on the same build and settings, had no crash in {lt['S']['requests']:,} "
         f"requests in either of its two runs, {lt['S']['flight_mtp']:,} of each with MTP at depth 1, 2 or 3 in two or "
         "four requests in flight, and ran no arm with the offsets.",
-        "On that build, which prompts were processed in part as 150 to 340 tokens at once was not counted.")
+        f"Phase T, on Phase S's prompts on a second host, with both offsets 0 and the default `-ub`, had no crash in "
+        f"{tn:,} requests and ran no arm with the offsets.",
+        "On upstream 4897f0762, which prompts were processed in part as 150 to 340 tokens at once was not "
+        "counted.")
     out["docs/limitations.md, not covered: clocks"] = para(
-        f"One card on one host, overclocked, as [the findings](docs/findings.md) describe, in every phase but {STOCK}.",
+        f"Two RTX 3090 cards, each in its own host: the first, overclocked as [the findings](docs/findings.md) describe "
+        f"in every phase it ran but {on_host}; the second, at stock clocks, in Phase T alone.",
         initial="- ", indent="  ")
     out["docs/limitations.md, not covered: energy"] = para(
         "Energy only in Phase K, and only the board's: read from NVML's counter and power field with no external "
@@ -906,15 +928,16 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     out["docs/limitations.md, not covered: prompts"] = para(
         "MT-Bench's 40 first turns, short English prompts, in Phases A and D to F, eight documents with one question "
         "each in Phases G and J, 100 prompts from dolly, GSM8K and HumanEval in Phases H, M, I, K, N, P, Q and R, and "
-        "100 others from the same three sources in Phase S; "
-        "responses up to 512 tokens, and up to 2,048 in Phases I, N, P, Q, R and S; thinking on, but off in Phase D2, in "
-        f"{WORDS[len(lt['P']['think_off'])]} of Phase P's arms, in {WORDS[len(lt['R']['think_off'])]} of Phase R's and "
-        f"in {WORDS[len(lt['S']['think_off'])]} of Phase S's; greedy decoding, Phase Q's apart.",
+        "100 others from the same three sources in Phases S and T; "
+        "responses up to 512 tokens, and up to 2,048 in Phases I, N, P, Q, R, S and T; thinking on, but off in Phase D2, in "
+        f"{WORDS[len(lt['P']['think_off'])]} of Phase P's arms, in {WORDS[len(lt['R']['think_off'])]} of Phase R's, "
+        f"in {WORDS[len(lt['S']['think_off'])]} of Phase S's and in {WORDS[len(t_off)]} of Phase T's; greedy decoding, "
+        "Phase Q's apart.",
         initial="- ", indent="  ")
     out["docs/host.md, the GPU row"] = (
         f"| GPU | RTX 3090 24 GB, driver 610.43.02, power limit {REF} W (the card's default), which L1's power block "
         f"and Phase K lowered to as little as {LOW} W; +100 MHz graphics and +800 MT/s memory offsets in every phase "
-        f"but {STOCK}, which ran at stock clocks |")
+        f"on the first host but {on_host}, which ran at stock clocks |")
 
     # -- docs/xid_findings.md
     out["docs/xid_findings.md, Phase K"] = para(

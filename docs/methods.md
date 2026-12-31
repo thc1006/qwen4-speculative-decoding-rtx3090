@@ -38,6 +38,7 @@ them from a full clone into
 | Q | `01f877244` 12-23 21:43:43 | `70e0c1c68` 12-24 06:49:39 | 12-24 16:28:16 | `aa025fd2d` 12-24 13:59:24 |
 | R | `66026412e` 12-26 18:13:12 | `9f5d8d2d6` 12-27 04:45:12 | 12-27 09:17:54 | `a9f1aaa6d` 12-27 09:14:45 |
 | S | `548f92397` 12-28 00:28:03 | `4876efa97` 12-28 00:54:33 | 12-28 12:22:42 | `d8a6e1463` 12-28 06:23:06 |
+| T | `bc46edf5d` 12-30 03:19:51 | `349756071` 12-30 05:21:49 | 12-31 14:13:50 | `a5dd5fba9` 12-30 08:37:18 |
 
 Phase S's row is its first run, which got no verdicts. The second, which the
 results are from, started 12-29 03:29:51 on `a3c7ddc`, which holds the note on
@@ -47,14 +48,15 @@ Phase A's registration was revised after its pilot and before its run, so a
 change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.
 
-Each of the 19 llama-server runs' manifests records the harness commit it ran
+Each of the 20 llama-server runs' manifests records the harness commit it ran
 from and `dirty: True`. The flag only says that `git status --porcelain`
-printed something, which an untracked file also does. In 19 of the 19, the
+printed something, which an untracked file also does. In 20 of the 20, the
 runner's recorded sha256 is that of `bench/retest_runner.py` at the recorded
 commit (in the record above).
 
 **Server.** L1, L2, L3 and B used llama-bench. In the other phases each
-setting ran its own llama-server, pinned to vCPUs 0 to 7 with 8 threads, every
+setting ran its own llama-server, pinned to vCPUs 0 to 7 with 8 threads (in
+Phase T, on the second host, to CPUs 0, 2, 4, 6, 8, 10, 12 and 14), every
 layer on the card, flash attention on, the n-gram table copied into process
 memory (`--load-mode none`; Qwen3.6's file, in Phase N, has none), one slot,
 the prompt cache off (`--no-cache-prompt`) and the K/V cache in q8_0 with a

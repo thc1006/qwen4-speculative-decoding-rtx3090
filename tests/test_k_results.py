@@ -21,6 +21,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,7 @@ import m_results as MR  # noqa: E402
 import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
 import s_results as SRS  # noqa: E402
+import t_results as TR  # noqa: E402
 from tests import documents as DOC  # noqa: E402
 
 RESULTS = "### Phase K results, "
@@ -540,7 +542,7 @@ class TheReadme(unittest.TestCase):
         for words in ("The energy figures are NVML's, the card's own counter and its power field, with no external "
                       "meter: they are read as ratios between arms and limits within this run, and the joules are not "
                       "calibrated.", "One session, on this card with driver 610.43.02, at stock clocks, with 420 W the card's default limit;",
-                      "It was registered to change no setting.", "No decision follows: later phases keep 420 W,",
+                      "It was registered to change no setting.", "No decision follows: later phases on the first host keep 420 W,",
                       "prediction 4 on one direction of 50: depth 2 was predicted to take less energy per token than "
                       "depth 1 at 420 W, which was not shown; 48 hit, and one, depth 3 against depth 2 at 420 W, was not "
                       "scored, the readings differing there.",
@@ -631,7 +633,8 @@ class TheTexts(unittest.TestCase):
                                       + "\n\n" + self.t["docs/xid_findings.md, Phases N and P"] + "\n\n"
                                       + QR.texts(ROOT / "results" / "q1_20261224_162816")["docs/xid_findings.md, Phase Q"]
                                       + "\n\n" + RRS.texts()["docs/xid_findings.md, Phase R"]
-                                      + "\n\n" + SRS.texts()["docs/xid_findings.md, Phase S"] + "\n"))
+                                      + "\n\n" + SRS.texts()["docs/xid_findings.md, Phase S"]
+                                      + "\n\n" + TR.texts()["docs/xid_findings.md, Phase T"] + "\n"))
         self.assertEqual(text.count("Phase K"), block.count("Phase K"))
 
     def test_no_other_readme_part_names_phase_k(self):
@@ -668,31 +671,46 @@ class TheTexts(unittest.TestCase):
 
 
 class TheLaterPhases(unittest.TestCase):
-    """The parts this script prints that list the phases at stock clocks name Phases N, P, Q, R and S too, from their
+    """The parts this script prints that list the phases at stock clocks name Phases N, P, Q, R, S and T too, from their
     runs' records; the status line's date is the latest results' or run's."""
 
     def test_the_phases_at_stock_clocks_are_the_records(self):
-        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P", "Q", "R", "S"])
-        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N, P, Q, R and S")
+        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P", "Q", "R", "S", "T"])
+        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N, P, Q, R, S and T")
         for run in ("n1_20261216_103002", "p1_20261218_092059", "q1_20261224_162816", "r1_20261227_091754",
                     "s1_20261228_122242", "s1_20261229_032951"):
             zeroed = {json.loads(f.read_text(encoding="utf-8"))["offsets_zeroed"]
                       for f in (ROOT / "results" / run / "sq1").glob("*__rep*.json")}
             self.assertEqual(zeroed, {"2130,9751"}, run)
 
+    def test_the_second_hosts_offsets_are_its_records(self):
+        self.assertTrue(KRS.second_host_at_stock())
+        run = ROOT / "results" / KRS.DS.RUN_OF["T"]
+        with tempfile.TemporaryDirectory() as d:
+            copy = Path(d) / run.name
+            copy.mkdir()
+            (copy / "env.txt").write_bytes((run / "env.txt").read_bytes())
+            after = (run / "gpu_state_after.txt").read_text(encoding="utf-8")
+            doctored = after.replace('"memory_clock_offset": 0', '"memory_clock_offset": 800')
+            self.assertNotEqual(doctored, after)
+            (copy / "gpu_state_after.txt").write_text(doctored, encoding="utf-8")
+            with mock.patch.object(KRS.DS, "RES", Path(d)), self.assertRaises(SystemExit) as e:
+                KRS.second_host_at_stock()
+        self.assertIn("the second host's offsets", str(e.exception))
+
     def test_the_status_date_is_the_latest_results(self):
-        self.assertEqual(KRS.latest_date(), "2026-12-29")
-        self.assertIn("\n### Phase S results, 2026-12-29\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
-        self.assertTrue(KRS.texts(RUN)["docs/findings.md, the status"].startswith("**Status, 2026-12-29:**"))
-        # the results heading gives the date without Phase S's run, and a run later than every heading counts too
-        with mock.patch.object(KRS.DS, "RUN_OF", {k: v for k, v in KRS.DS.RUN_OF.items() if k != "S"}):
-            self.assertEqual(KRS.latest_date(), "2026-12-29")
-        with mock.patch.object(KRS.DS, "RUN_OF", {**KRS.DS.RUN_OF, "T": "t1_20261230_000000"}):
-            self.assertEqual(KRS.latest_date(), "2026-12-30")
+        self.assertEqual(KRS.latest_date(), "2027-01-01")
+        self.assertIn("\n### Phase T results, 2027-01-01\n", (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8"))
+        self.assertTrue(KRS.texts(RUN)["docs/findings.md, the status"].startswith("**Status, 2027-01-01:**"))
+        # the results heading gives the date without Phase T's run, and a run later than every heading counts too
+        with mock.patch.object(KRS.DS, "RUN_OF", {k: v for k, v in KRS.DS.RUN_OF.items() if k != "T"}):
+            self.assertEqual(KRS.latest_date(), "2027-01-01")
+        with mock.patch.object(KRS.DS, "RUN_OF", {**KRS.DS.RUN_OF, "U": "u1_20270102_000000"}):
+            self.assertEqual(KRS.latest_date(), "2027-01-02")
 
     def test_the_counts_of_n_and_p_in_the_crash_parts(self):
         t = KRS.texts(RUN)
-        self.assertIn("576, 8,000, 3,600, 6,400, 6,400, 9,600 and 19,200 requests, S's in its two runs.",
+        self.assertIn("576, 8,000, 3,600, 6,400, 6,400, 9,600, 19,200 (over S's two runs) and 3,200 requests.",
                       joined(t["docs/findings.md, the crashes in what it found"]))
         self.assertIn("had no crash in 3,600, 6,400, 6,400 and 9,600 requests and ran no arm with the offsets. Of "
                       "these, 1,600 of Phase P's ran MTP at depth 2 with two or four requests in flight, and 4,800 of "
@@ -747,6 +765,23 @@ class TheTextsRefuse(unittest.TestCase):
 
     def test_the_unchanged_report_is_printed(self):
         self.assertEqual(KRS.texts(RUN, report()), KRS.texts(RUN))
+
+    def test_a_crash_or_a_ub_in_phase_t(self):
+        real = KRS.DS.run_records
+        for name, change in (("a crash", lambda r: dict(r, crashed=True)),
+                             ("a retry", lambda r: dict(r, left_for_retry=True)),
+                             ("no answer", lambda r: dict(r, unanswered=True)),
+                             ("an -ub", lambda r: dict(r, argv=[*r["argv"], "-ub", "128"])),
+                             ("an --ubatch-size", lambda r: dict(r, argv=[*r["argv"], "--ubatch-size", "128"]))):
+            def doctored(run, change=change):
+                got = real(run)
+                if run != KRS.DS.RUN_OF["T"]:
+                    return got
+                return [(got[0][0], got[0][1], change(got[0][2])), *got[1:]]
+            with self.subTest(changed=name):
+                with mock.patch.object(KRS.DS, "run_records", doctored), self.assertRaises(SystemExit) as e:
+                    KRS.texts(RUN)
+                self.assertIn("a crash or an `-ub` in Phase T", str(e.exception))
 
     def test_a_run_without_verdicts(self):
         self.refused([("\n\nRead by `analysis/k_report.py`.", "\n\nNo verdicts: x.\n\nRead by `analysis/k_report.py`.")],

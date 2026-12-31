@@ -49,8 +49,8 @@ Phase J later moved requests of 65,536 tokens or more to the new file at depth
 2 ([J](j.md#j-the-old-file-at-depth-1-against-the-new-file-at-long-context)).
 Phase R later moved thinking off, and two and four requests in flight, to the
 new file at depth 2 ([report](../../analysis/r_report_r1_20261227_091754.md)).
-Phases N, P, Q, R and S ran upstream 4897f0762, which holds #33778; of these
-five, only R changed a setting.
+Phases N, P, Q, R, S and T ran upstream 4897f0762, which holds #33778; of
+these six, only R changed a setting.
 
 Two limits were described after the results. MTP's gain was smaller at the
 prompts whose responses ran to the 512-token cap than at those that stopped

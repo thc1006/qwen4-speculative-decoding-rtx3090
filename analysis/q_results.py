@@ -199,6 +199,9 @@ def run_facts(run: Path) -> dict:
     return r
 
 
+NOT_TRIED = "unavailable: Phase T reads none, as reading it needs root"  # bench/retest_runner.py, on the second host
+
+
 @functools.lru_cache(maxsize=None)
 def vram_runs(until: str | None = None) -> int:
     """The result directories whose llama-server arm-runs tried to read the memory temperature, every one of them
@@ -213,6 +216,9 @@ def vram_runs(until: str | None = None) -> int:
             for k in ("vram_temp_before", "vram_temp_after"):
                 if k in rec:
                     need(str(rec[k]).startswith("unavailable"), f"{f.name} read a memory temperature")
+                    if str(rec[k]) == NOT_TRIED:
+                        need(d.name == DS.RUN_OF["T"], f"{f.name} did not try to read the memory temperature")
+                        continue
                     need("OSError: [Errno 22]" in str(rec[k]), f"{f.name}'s memory temperature did not fail with Errno 22")
                     runs.add(d.name)
     return len(runs)
@@ -553,9 +559,20 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
     now = heat_text(DS.heat(), ("R",), ("S",))
+    need(now.startswith("In all "), "the heat text's opening")
+    now = "On the first host, in all " + now[len("In all "):]
+    # Phase T's host sampled with NVML, its reasons bits being nvidia-smi's clocks_event_reasons
+    t_bits = [json.loads(x)["gpu"]["reasons"] for x in
+              (DS.RES / DS.RUN_OF["T"] / "watch.jsonl").read_text(encoding="utf-8").splitlines()]
+    t_sw, t_hw = (sum(bool(b & m) for b in t_bits) for m in (0x20, 0x40))
+    need(t_sw > 0 and t_hw == 0, "Phase T's slowdown flags are not as the text says")
+    need(not any(b & 0x88 for b in t_bits), "a power brake or a hardware slowdown in Phase T")
+    now += (f" On the second host, in Phase T, the software flag stood in {t_sw} of {len(t_bits):,} samples and the "
+            "hardware flag in none (unregistered).")
     out["docs/limitations.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
-        f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known.",
+        f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known. Phase T's driver,",
+        "on the second host, ran without root, as registered, and did not try.",
         now[0].upper() + now[1:],
         initial="- ", indent="  ")
     out["docs/xid_findings.md, Phase Q"] = para(

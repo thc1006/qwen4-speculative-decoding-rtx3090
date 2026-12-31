@@ -9813,3 +9813,56 @@ The rule on others' use asks for both at once because a server reading its model
 | no decision | A second host reached no decision with thinking {on\|off}. |
 | no verdicts after the one rerun | A run on a second host gave no verdicts: {the reason}. |
 | the phase never runs | Nothing; a dated note in this section says why. |
+
+### Phase T results, 2027-01-01
+
+Run `results/t1_20261231_141350`, on the second host, on `a5dd5fb`, after the
+load pilot `results/pilot/tload_20261230_214912`, on the same commit, which
+the driver's control accepted. The registration merged on GitHub at 08:37:18
+on 2026-12-30; the driver started at 14:13:50 on 2026-12-31 and wrote
+`RUN_COMPLETE` at 17:58:06 (+08:00). Report:
+`analysis/t_report_t1_20261231_141350.md` (`analysis/t_report.py`), as first
+printed. `analysis/t_results.py` prints this section.
+
+**Before the run.** A first load pilot was refused at preflight, less than 24
+GiB of memory being available, and wrote no directory; `unit.log` holds what
+it read. The operator then closed 113 crash dialogs and deleted 93 crash
+reports that a job of the operator's for another project had left on the host,
+and the next pilot passed. A snap refresh that fell due during the run was
+held for 11 hours, with root (`HOST_NOTES.txt` records both).
+
+**Requests and crashes.** 3,200 of 3,200 requests counted, no arm-run was run
+again, no server crashed and the kernel log holds no Xid line. The known
+negative held: 0 of 800 judged pairs of arm and prompt differ between
+sub-blocks.
+
+**Verdicts.** Thinking on and off, the rule gives depth 2 and the README's
+depth 2 is borne out: with thinking on, depth 2 was shown not more than 2 %
+slower than depth 3; with thinking off it was not. All 12 predictions were
+correct, among them that every response's text and draft counts would be those
+of Phase S's judged run.
+
+| comparison | thinking on | Phase S | thinking off | Phase S |
+|---|---|---|---|---|
+| depth 1 over no speculation | 1.3334 (1.3117 to 1.3555) | 1.3324 | 1.3574 (1.3329 to 1.3823) | 1.3563 |
+| depth 2 over no speculation | 1.4598 (1.4115 to 1.5097) | 1.4690 | 1.5057 (1.4517 to 1.5617) | 1.5136 |
+| depth 3 over no speculation | 1.4383 (1.3695 to 1.5106) | 1.4583 | 1.5208 (1.4423 to 1.6036) | 1.5403 |
+| depth 1 over depth 2 | 0.9135 (0.9001 to 0.9270) | 0.9070 | 0.9015 (0.8870 to 0.9162) | 0.8961 |
+| depth 2 over depth 3 | 1.0149 (0.9989 to 1.0312) | 1.0074 | 0.9901 (0.9731 to 1.0074) | 0.9826 |
+
+Family E's intervals are two-sided 99.58 %; L's and U's two-sided 97.50 %,
+whose ends are the one-sided 98.75 % bounds. They are over 99 prompts with
+thinking on and 95 with it off. No setting changes.
+
+**The host during the run.** `ACTIVITY.txt` records that the operator's
+machine opened no SSH connection to it from the driver's start to its end; the
+connection that started the driver, opened before it, stayed open for 45
+seconds after the start. No compute process but the run's was on the card.
+NVML's per-process reading gave a process not of the run 10 % or more of the
+card in 233 of 13,415 samples, at most 84 %, 38 of them while a server of the
+run had 10 % or more too, within the interference rules.
+
+**Records.** Before the commit, `bench/t_scrub.py` replaced the card's UUID in
+the run's and the load pilot's records, and the path of the home directory on
+the first host in `preflight_tests.txt`, the output of the unit tests run
+there (`SCRUB.txt` in each).

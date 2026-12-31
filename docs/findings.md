@@ -29,19 +29,19 @@ twice, and the note on why, added to PREREGISTRATION.md before the second run,
 was merged after that run, which ran on the commit that holds the note. The
 order gives Phase S's first run.
 
-**Phases L1 to F ran with the card overclocked.** A service on this host adds
-100 MHz to the graphics clock and 800 MT/s to the memory transfer rate at
-every boot. Phases G, H, M, I, J, K, N, P, Q, R and S and the zeroed half of
-one diagnostic replay, in [the crashes](crashes.md#the-crashes), ran with both offsets
-at 0, the card's stock clocks. Compare the numbers of Phases L1 to F with each
-other, not with those of Phases G, H, M, I, J, K, N, P, Q, R and S or with a
-card at stock clocks
+**Phases L1 to F ran with the card overclocked.** A service on the first host
+adds 100 MHz to the graphics clock and 800 MT/s to the memory transfer rate at
+every boot. Phases G, H, M, I, J, K, N, P, Q, R, S and T and the zeroed half
+of one diagnostic replay, in [the crashes](crashes.md#the-crashes), ran with both
+offsets at 0, the card's stock clocks. Compare the numbers of Phases L1 to F
+with each other, not with those of Phases G, H, M, I, J, K, N, P, Q, R, S and
+T or with a card at stock clocks
 ([erratum](../PREREGISTRATION.md#erratum-the-card-ran-with-clock-offsets-in-every-phase-2026-12-05)).
 
-**Status, 2026-12-29:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
-H, M, I, J, K, N, P, Q, R and S have run. Phases G, H, M, I, J, K, N, P, Q, R
-and S ran at stock clocks. Phases N, P, Q, R and S ran on upstream llama.cpp
-4897f0762, the others on a274a3948, from Phase H also with #33778.
+**Status, 2027-01-01:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
+H, M, I, J, K, N, P, Q, R, S and T have run. Phases G, H, M, I, J, K, N, P, Q,
+R, S and T ran at stock clocks. Phases N, P, Q, R, S and T ran on upstream
+llama.cpp 4897f0762, the others on a274a3948, from Phase H also with #33778.
 
 **Shown** means the phase's registered test passed; **not shown** does not
 mean equal. An arm is one setting, a block is one pass of every setting over
@@ -100,9 +100,9 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   1.0117; at depth 1 no change in the ratio was shown. On both builds depth 1
   was more than 2 % slower than depth 2, so later phases use the build with
   #33778 at depth 2 for one request at a time, with thinking on, on prompts
-  below 65,536 tokens. Phases N, P, Q, R and S ran upstream 4897f0762, which
-  holds #33778; of these five, only R changed a setting. Measured at stock
-  clocks.
+  below 65,536 tokens. Phases N, P, Q, R, S and T ran upstream 4897f0762,
+  which holds #33778; of these six, only R changed a setting. Measured at
+  stock clocks.
   [H](phases/h.md#h-33778-and-the-draft-depth-on-new-prompts)
 - **Qwen's MTP layer of 2026-12-07 made MTP faster at depths 2 and 3 and
   slower at depth 1 on short prompts, and depth 2 stays.** With the new MTP
@@ -185,6 +185,11 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   flight these prompts did not decide the depth: responses that fell into
   repetition removed too many sub-blocks to judge it.
   [S](phases/s.md#s-the-draft-depth-on-100-prompts-not-used-to-choose-it)
+- **A second host gave the same depth.** Phase T ran Phase S's single-request
+  conditions on a bare-metal host with an RTX 3090 at 350 W. With thinking on
+  and off the rule gave depth 2 there too, and every response was the same
+  text as Phase S's.
+  [T](phases/t.md#t-phase-ss-single-request-conditions-on-a-second-host)
 - **MTP changed the generated text.** With greedy decoding and thinking on,
   MTP's response was the same text as no speculation's in 3 % of request pairs
   at depth 1 and 6 % at depth 2 in Phases H, M, I and K, 5 to 10 % in Phase A
@@ -209,9 +214,10 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   empty-cache clock, and f16's did not drop. At that length f16 peaked at
   22,887 of the card's 24,123 MiB. This ran on a274a3948, before pull request
   #33682 gave q8_0 the decode kernel f16 already used; 4897f0762, the build of
-  Phases N, P, Q, R and S, contains it, and the two cache types were not
+  Phases N, P, Q, R, S and T, contains it, and the two cache types were not
   compared on it. [B](phases/b.md#b-decode-by-context-depth-and-kv-cache-type)
-- **On this 31 GiB host, copying the n-gram table into memory was fastest.**
+- **On the first host, with 31 GiB of memory, copying the n-gram table into
+  memory was fastest.**
   Copied into process memory (`--load-mode none`, about 12 GiB), tg128 ran at
   134.13 tok/s against 118.19 with llama.cpp's default on-demand reads, and its
   six runs stayed within 0.4 %. Read through the file mapping, prompt
@@ -219,11 +225,11 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   memory the tg128 gap may shrink; that was not measured. [L2](phases/l2.md#l2-where-the-n-gram-table-is-read-from)
 - **In the llama-server phases up to F, all run with the card overclocked, 18
   to 36 % of runs crashed; at stock clocks a replay and Phases G, H, M, I, J,
-  K, N, P, Q, R and S produced no crash.** Each crash came with an Xid 109
+  K, N, P, Q, R, S and T produced no crash.** Each crash came with an Xid 109
   while a prompt was being processed, the signature of a GPU hang that a
   replay of prompts alone reproduced, and the server exited. In a later
   replay, 44 of 821 prompt requests crashed with the clock offsets and none of
   9,147 with both offsets at 0, although the card ran hotter without them.
-  Phases G, H, M, I, J, K, N, P, Q, R and S, at stock clocks, had no crash in
-  576, 3,600, 10,000, 3,600, 576, 8,000, 3,600, 6,400, 6,400, 9,600 and 19,200
-  requests, S's in its two runs. [Crashes](crashes.md#the-crashes)
+  Phases G, H, M, I, J, K, N, P, Q, R, S and T, at stock clocks, had no crash
+  in 576, 3,600, 10,000, 3,600, 576, 8,000, 3,600, 6,400, 6,400, 9,600, 19,200
+  (over S's two runs) and 3,200 requests. [Crashes](crashes.md#the-crashes)

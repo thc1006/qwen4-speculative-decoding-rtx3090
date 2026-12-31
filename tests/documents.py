@@ -19,9 +19,9 @@ XID = "docs/xid_findings.md"
 # sha256 of the hand-written text (`hand_text`): every document with its printed parts taken out, and the front
 # page's licence section. It replaces README_OUTSIDE_SHA, which froze the same words while they stood in
 # README.md.
-HAND_SHA = "a27aab98ee4d6687b5c8ecd201f5ecdb836f2a9b54518342be3dae02025cb90f"
+HAND_SHA = "84bd57f2c40f10ee5051d7257f5174de35c46373f4836c390e305e48b03fdf9a"
 # sha256 of docs/xid_findings.md with its printed parts taken out.
-XID_SHA = "9cab7066730fa9bb332153caa60ca8457b172f22a62b72e0c042aea2ec1e0f7e"
+XID_SHA = "d929c1f29dcdd435c4d9afe6afcfe5b7954d4f4c059cb4b58a8e6c4bc8b20934"
 
 
 def read(name: str) -> str:
@@ -81,13 +81,14 @@ def printed() -> tuple:
     import r_results as RRS
     import s_results as SRS
     import summary as SUM
+    import t_results as TR
 
     run = ROOT / "results"
     out = []
     for parts in (DS.texts(), MR.texts(run / "m1_20261210_164550"), IR.texts(run / "i1_20261212_075103"),
                   JRS.texts(run / "j1_20261213_055404"), KRS.texts(run / "k1_20261214_155230"),
                   NRS.texts(run / "n1_20261216_103002"), PRS.printed(run / "p1_20261218_092059"),
-                  QR.texts(run / "q1_20261224_162816"), RRS.texts(), SRS.texts(), SUM.texts()):
+                  QR.texts(run / "q1_20261224_162816"), RRS.texts(), SRS.texts(), SUM.texts(), TR.texts()):
         for key, block in parts.items():
             dest = key.split(", ", 1)[0]
             if dest in DOCS or dest == XID:

@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from decimal import Decimal
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +35,8 @@ OLD_ANCHORS = (
     "k-the-power-limit-decode-rate-and-board-energy n-qwen4-against-qwen36-on-one-build "
     "p-thinking-off-and-requests-in-flight-on-phase-ns-build q-mtp-at-the-files-default-sampling-on-phase-ns-build "
     "r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks "
-    "s-the-draft-depth-on-100-prompts-not-used-to-choose-it the-crashes what-these-results-do-not-cover "
+    "s-the-draft-depth-on-100-prompts-not-used-to-choose-it "
+    "t-phase-ss-single-request-conditions-on-a-second-host the-crashes what-these-results-do-not-cover "
     "upstream-llamacpp how-the-measurements-are-made the-order-of-registrations-and-runs how-to-recompute "
     "host-build-and-weights other-measurements continuous-integration licence").split()
 
@@ -127,11 +129,11 @@ class TheFrontPage(unittest.TestCase):
     def test_it_says_which_phases_ran_overclocked(self):
         text = " ".join(read("README.md").split())
         self.assertIn("**Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s memory). "
-                      "Phases G, H, M, I, J, K, N, P, Q, R and S ran at stock clocks. Do not compare rates across the "
+                      "Phases G, H, M, I, J, K, N, P, Q, R, S and T ran at stock clocks. Do not compare rates across the "
                       "two groups.", text)
 
     def test_every_anchor_the_readme_had_is_on_it(self):
-        self.assertEqual(len(OLD_ANCHORS), 41)
+        self.assertEqual(len(OLD_ANCHORS), 42)
         self.assertEqual([a for a in OLD_ANCHORS if a not in anchors(read("README.md"))], [])
 
     def test_the_layout_sends_each_old_anchor_to_a_file_that_has_it(self):
@@ -382,6 +384,11 @@ class TheRefusals(unittest.TestCase):
 
     def test_a_page_that_no_longer_says_q_repeats_its_draws(self):
         self.refused("docs/phases/q.md", "repeat the", "do not repeat the", "docs/phases/q.md no longer says")
+
+    def test_phase_t_beyond_0_020_of_phase_s(self):
+        with mock.patch.object(FP.TR, "beside_s", lambda: Decimal("0.021")), self.assertRaises(SystemExit) as e:
+            FP.facts()
+        self.assertIn("Phase T did not agree with Phase S within 0.020", str(e.exception))
 
     def test_a_third_run_of_phase_s_in_the_tree(self):
         real = Path.glob

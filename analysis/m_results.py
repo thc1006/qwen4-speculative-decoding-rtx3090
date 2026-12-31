@@ -627,7 +627,7 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
                    .read_text(encoding="utf-8"), re.M) is not None, "Phase I's revision to the new file")
     out["docs/limitations.md, not covered: build and weights"] = para(
         "Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with #33778 cherry-picked, in every "
-        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P, Q, R and S.",
+        "phase up to K; and upstream `4897f0762`, which holds #33778 and #33702, in Phases N, P, Q, R, S and T.",
         "One quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from Phase M also with the MTP layer "
         "of 2026-12-07 (the new file; the old file has the earlier layer), and in Phase N Qwen3.6's, whose recipe "
         "differs (D1's separate draft model, Qwen3.5-0.8B, was Q8_0).", initial="- ", indent="  ")

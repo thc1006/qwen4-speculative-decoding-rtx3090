@@ -34,6 +34,7 @@ import re
 import sys
 import textwrap
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 import disclosures as DS
@@ -422,6 +423,16 @@ def r_repeat() -> dict:
 
 
 # ---- the texts ---------------------------------------------------------------------------
+def second_host_rerun() -> str:
+    """Phase T's comparisons with one request at a time, beside those of Phase S's judged run."""
+    import t_results as TR
+    days = (datetime.strptime(DS.RUN_OF["T"].split("_")[1], "%Y%m%d")
+            - datetime.strptime(DS.S_RUN.split("_")[1], "%Y%m%d")).days
+    need(TR.beside_s() <= Decimal("0.020"), "Phase T did not agree with Phase S within 0.020")
+    return (f"Phase T ran Phase S's ten comparisons with one request at a time again {WORDS_J[days]} days later, on the "
+            "second host with its own build of the same commit; they agreed within 0.020.")
+
+
 def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     """{where: text} for every part of the documents that states Phase J's results; `rep` stands
     in for the committed report's text (the tests' doctored reports)."""
@@ -858,7 +869,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         f"file and {tw['prompts']} prompts (T2 is read over {tw['t2_prompts']} of them), in a square with "
         f"{WORDS_J[tw['others']]} other arms, and Phase R ran Phase P's depth-2 comparisons with thinking off and "
         f"with two and four requests in flight again {WORDS_J[rw['days']]} days later, on the same build, file and "
-        f"prompts, in a square with {WORDS_J[rw['others']]} other arms. Other comparisons set the figures of two sessions side by side, among "
+        f"prompts, in a square with {WORDS_J[rw['others']]} other arms. {second_host_rerun()} Other comparisons set the "
+        "figures of two sessions side by side, among "
         "them Phase D2's thinking-off ratios beside Phase A's with thinking on, Phase G's retention at long context "
         "beside Phase B's, Phase H's depths beside Phase A's, Phase M's old-file arms beside Phase H's run of them, "
         "Phase I's first 512 tokens beside Phase M's run, Phase J's baseline and old file at depth 1 beside Phase G's "

@@ -251,8 +251,10 @@ class TheSchedule(unittest.TestCase):
         own = ("r_predictions.py", "r_predictions_output.md", "r_report.py")
         files = [f for f in files if f.is_file() and f.name not in own]
         self.assertGreater(len(files), 100)
-        self.assertEqual([f.name for f in files if "20261231" in f.read_text(encoding="utf-8", errors="replace")],
-                         [])
+        # a run directory's name carries its date and time, as Phase T's t1_20261231_141350: no seed
+        stamp = re.compile(r"[a-z]+\d*_\d{8}_\d{6}")
+        self.assertEqual([f.name for f in files
+                          if "20261231" in stamp.sub("", f.read_text(encoding="utf-8", errors="replace"))], [])
         earlier = text("PREREGISTRATION.md").split(R.HEADING + "\n")[0]
         self.assertIn("## Phase Q:", earlier)
         self.assertNotIn("20261231", earlier)

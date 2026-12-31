@@ -43,7 +43,7 @@ for this build; a llama.cpp pull request merged on 2026-12-08, after this
 build, [#33682](https://github.com/ggml-org/llama.cpp/pull/33682), gives q8_0
 the kernel f16 already uses; its description puts q8_0 at "98% of f16 at 128k
 on Ada/Ampere", a figure another user measured. 4897f0762, the build of Phases
-N, P, Q, R and S, contains it; no phase here compared the two cache types on
+N, P, Q, R, S and T, contains it; no phase here compared the two cache types on
 that build, so the choice of f16 above rests on a274a3948 alone. Three of 63
 runs crashed; repeated, they ran cleanly.
 [Verdicts and caveats](../../PREREGISTRATION.md#phase-b-results-2026-12-05),
