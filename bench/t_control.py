@@ -107,12 +107,14 @@ def env_problems(env: str, files) -> list[str]:
 
 
 def arm_checks(arm: str, r, sub: Path, first: list[str], man: dict, want, mapped0, floors, why: list[str],
-               final: list[str], spends: list[str], collapses: list[dict]) -> dict | None:
-    """One arm's record: Phase S's pilot checks for an arm with one request in flight."""
+               final: list[str], spends: list[str], collapses: list[dict], depth: int | None = None) -> dict | None:
+    """One arm's record: Phase S's pilot checks for an arm with one request in flight. `depth`: the arm's, for an
+    arm Phase S does not have (Phase W's depth 4)."""
     if r is None:
         why.append(f"{arm}: no record")
         return None
-    mtp = SC.DEPTH[arm] > 0
+    depth = SC.DEPTH[arm] if depth is None else depth
+    mtp = depth > 0
     rows, servers = r.get("rows") or [], r.get("servers") or []
     crashed = r.get("crashed") if isinstance(r.get("crashed"), list) else []
     for c in crashed:
@@ -192,7 +194,7 @@ def arm_checks(arm: str, r, sub: Path, first: list[str], man: dict, want, mapped
     drafted = sum(x.get("draft_n") or 0 for x in rows)
     accepted = sum(x.get("draft_n_accepted") or 0 for x in rows)
     if mtp and floors is not None:
-        floor = floors[SC.DEPTH[arm]]
+        floor = floors[depth]
         if not drafted:
             why.append(f"{arm}: it drafted nothing over its first two prompts")
         elif accepted / drafted < floor:

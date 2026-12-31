@@ -188,6 +188,13 @@ def packages_changed(since: float, log: Path = DPKG_LOG) -> bool | None:
 class Checker:
     """The interference rules over the samples in order. `feed` returns the rules this sample first breaks."""
 
+    STOP_FILE = T.STOP_FILE                      # Phase W's watcher names its own, and its clocks
+    CLOCK_WAS_NOT = f"the memory clock was not {T.MEMORY_CLOCK_MHZ} MHz"
+
+    def off_clock(self, g: dict) -> bool:
+        """Whether a sample under load ran at another clock than the registered one."""
+        return g["mem_mhz"] != T.MEMORY_CLOCK_MHZ
+
     def __init__(self, cpu_median: float | None):
         self.cpu_median = cpu_median
         self.prev = None
@@ -236,10 +243,9 @@ class Checker:
         # under load with a server of the run on the card: between arm-runs the desktop's redraws do not count
         if g["util"] >= T.LOAD_UTIL and ours:
             self.loaded += 1
-            self.other_clock += g["mem_mhz"] != T.MEMORY_CLOCK_MHZ
+            self.other_clock += self.off_clock(g)
             if self.loaded >= CLOCK_MIN_LOADED and self.other_clock > T.CLOCK_STOP_SHARE * self.loaded:
-                broke("clock", f"the memory clock was not {T.MEMORY_CLOCK_MHZ} MHz in {self.other_clock} of "
-                               f"{self.loaded} samples under load by {at}")
+                broke("clock", f"{self.CLOCK_WAS_NOT} in {self.other_clock} of {self.loaded} samples under load by {at}")
         if (g["limit_w"], g["enforced_w"]) != (T.POWER_LIMIT_W, T.POWER_LIMIT_W):
             broke("limit", f"a power limit of {g['limit_w']} W, {g['enforced_w']} W enforced, at {at}")
         if "service" in s:
@@ -253,7 +259,7 @@ class Checker:
             broke("packages", f"dpkg.log names an NVIDIA or CUDA package since the start, seen at {at}"
                               if s["packages"] else f"dpkg.log could not be read at {at}")
         if s["stop_file"]:
-            broke("stop", f"a file at {T.STOP_FILE} at {at}")
+            broke("stop", f"a file at {self.STOP_FILE} at {at}")
         self.window.append((s["t"], s["busy_s"], s["unit_usec"]))
         while len(self.window) > 1 and s["t"] - self.window[1][0] >= T.CPU_WINDOW_S:
             self.window.popleft()
@@ -270,8 +276,7 @@ class Checker:
     def end(self) -> list[str]:
         """What only the whole run can break: the share of another memory clock."""
         if "clock" not in self.broken and self.other_clock > T.MEMORY_CLOCK_SHARE * self.loaded:
-            self.broken["clock"] = (f"the memory clock was not {T.MEMORY_CLOCK_MHZ} MHz in {self.other_clock} of "
-                                    f"{self.loaded} samples under load")
+            self.broken["clock"] = f"{self.CLOCK_WAS_NOT} in {self.other_clock} of {self.loaded} samples under load"
             return [self.broken["clock"]]
         return []
 
@@ -329,18 +334,27 @@ def one_sample(card: Card, cg: Path, seen: set[int], started: float, slow: bool,
     return s
 
 
-def main(argv: list[str]) -> int:
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("out", type=Path)
     ap.add_argument("--cgroup", type=Path, required=True)
     ap.add_argument("--cpu-median", type=float, default=None)
-    a = ap.parse_args(argv)
-    card, checker = Card(), Checker(a.cpu_median)
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    a = parser().parse_args(argv)
+    return watch(a, Checker(a.cpu_median))
+
+
+def watch(a: argparse.Namespace, checker: "Checker") -> int:
+    """Sample until killed, each sample judged by `checker`."""
+    card = Card()
     seen: set[int] = set()
     started, n, due = time.time(), 0, time.monotonic()
     with open(a.out / "watch.jsonl", "a", encoding="utf-8", buffering=1) as f:
         while True:
-            s = one_sample(card, a.cgroup, seen, started, n % SLOW_EVERY == 0, Path(T.STOP_FILE))
+            s = one_sample(card, a.cgroup, seen, started, n % SLOW_EVERY == 0, Path(checker.STOP_FILE))
             f.write(json.dumps(s) + "\n")
             new = checker.feed(s)
             flag = a.out / "INTERFERENCE.json"

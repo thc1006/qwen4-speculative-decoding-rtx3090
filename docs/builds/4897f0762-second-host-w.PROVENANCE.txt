@@ -1,0 +1,220 @@
+PROVENANCE: llama.cpp upstream at 4897f0762, built 2027-01-01 on Phase T's second host, for Phase W
+From command output on that host on 2027-01-01.
+
+== Source tree ==
+directory: /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp
+made with: git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git llama.cpp
+then: git -C llama.cpp checkout -q --detach 4897f076248f6198d9d1f0679f5c2219156f9aa8
+commit:  4897f076248f6198d9d1f0679f5c2219156f9aa8  ui : run read-only jobs on the hf-jobs-cpu-performance runners (#34717)
+  committed 2026-12-14T19:39:01+02:00, parent cbfd5ebbc2bb22b4caa5f4705523e4f967d4511d
+tree:    84301b517f7b03da49a688e79d21281444578d5e
+git rev-list --count HEAD: 13296
+git status --porcelain (untracked files included):
+  (end)
+upstream changes named by the registration, each an ancestor of the commit:
+  a105b1924  ancestor  qwen4exp : MTP eh_proj as one matmul over all streams and tokens (#33702)
+  a8fd0643e  ancestor  cuda : fuse 3-op SIGMOID -> SCALE -> DSV4_HC_POST for qwen4exp (#33707)
+  e4a2ac751  ancestor  cuda : fuse the hyper-connection pre/post weights (#34052)
+  d820375bd  ancestor  qwen4exp: use ggml_conv_2d_dw_direct for the PLE conv (#34164)
+  4f9c6e7bf  ancestor  CUDA: fuse the GDN conv state and prologue chains (#33868)
+  0a069810e  ancestor  qwen4exp : normalize the MTP hidden input over the full hc*n_embd width (#33778)
+
+== Toolchain ==
+cmake:  cmake version 3.28.3
+ninja:  1.11.1
+nvcc:   Build cuda_13.3.r13.3/compiler.38244171_0
+c++:    c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+cc:     cc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+ccache: not used (GGML_CCACHE=OFF)
+OpenSSL headers: not installed, so this llama-server is built without TLS, as Phase T's
+
+== Configuration ==
+  HF_UI_VERSION=b12992 CUDACXX=/var/tmp/qwen4w/cuda-13.3.1/bin/nvcc nice -n 10 cmake -B llama.cpp/build -S llama.cpp -GNinja \
+    -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 -DLLAMA_CURL=OFF \
+    -DCUDAToolkit_ROOT=/var/tmp/qwen4w/cuda-13.3.1 -DGGML_CCACHE=OFF
+  with HOME=/var/tmp/qwen4w/home, LD_LIBRARY_PATH=/var/tmp/qwen4w/cuda-13.3.1/lib and CCACHE_DISABLE=1
+UI assets, from the build log:
+-- UI: downloading from b12992: https://huggingface.co/buckets/ggml-org/llama-ui/resolve/b12992/dist.tar.gz
+-- UI: archive verified and extracted
+-- UI: HF download succeeded, stamp updated (ggml-org/llama-ui|b12992, resolved: b12992)
+-- UI: gzip compression applied (/var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/ui/apps/chat/ui-gzip/_gzip)
+-- UI: embedded 294 assets
+  dist.tar.gz sha256: c6c0b08a788c82d9a9fbe7f0b775a77dff9031192b542a136f753fa69c26c793
+Key entries of this build:
+  BUILD_SHARED_LIBS:BOOL=ON
+  CMAKE_BUILD_TYPE:STRING=Release
+  CMAKE_CUDA_ARCHITECTURES:UNINITIALIZED=86
+  CMAKE_CUDA_COMPILER:FILEPATH=/var/tmp/qwen4w/cuda-13.3.1/bin/nvcc
+  CMAKE_CUDA_FLAGS:STRING=
+  CMAKE_CUDA_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
+  CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/c++
+  CMAKE_CXX_FLAGS:STRING=
+  CMAKE_CXX_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
+  CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc
+  CMAKE_C_FLAGS:STRING=
+  CMAKE_C_FLAGS_RELEASE:STRING=-O3 -DNDEBUG
+  GGML_CCACHE:BOOL=OFF
+  GGML_CUDA:BOOL=ON
+  GGML_CUDA_CCCL_VERSION:STRING=
+  GGML_CUDA_COMPRESSION_MODE:STRING=size
+  GGML_CUDA_FA:BOOL=ON
+  GGML_CUDA_FA_ALL_QUANTS:BOOL=OFF
+  GGML_CUDA_FA_QUANTS:STRING=q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16;f8_e4m3-f8_e4m3
+  GGML_CUDA_FORCE_CUBLAS:BOOL=OFF
+  GGML_CUDA_FORCE_MMQ:BOOL=OFF
+  GGML_CUDA_GRAPHS:BOOL=ON
+  GGML_CUDA_NCCL:BOOL=ON
+  GGML_CUDA_NO_PEER_COPY:BOOL=OFF
+  GGML_CUDA_NO_VMM:BOOL=OFF
+  GGML_NATIVE:BOOL=ON
+  GGML_OPENMP:BOOL=ON
+  LLAMA_BUILD_UI:BOOL=OFF
+  LLAMA_CURL:UNINITIALIZED=OFF
+  LLAMA_OPENSSL:BOOL=ON
+  LLAMA_USE_PREBUILT_UI:BOOL=ON
+  LLAMA_UI_HUGGING_FACE:BOOL=ON
+  CUDAToolkit_ROOT:UNINITIALIZED=/var/tmp/qwen4w/cuda-13.3.1
+  CMAKE_GENERATOR:INTERNAL=Ninja
+
+== Build ==
+  cd /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076
+  nice -n 10 cmake --build llama.cpp/build -j 8 --target llama-server llama-bench llama-cli llama-perplexity
+  Elapsed (wall clock): not timed; CMakeCache.txt written 2027-01-01T04:55:26+08:00, llama-server 04:59:29
+  build.log written 2027-01-01T04:59:29+08:00; ninja steps: [384/384]; lines with warning: 0
+
+== Version ==
+version:  version: 1.1.1-dev (build 13296, commit 4897f0762)
+
+== Linked libraries (ldd) ==
+  linux-vdso.so.1
+  libllama-server-impl.so => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libllama-server-impl.so
+  libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6
+  libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1
+  libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6
+  libllama-common.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libllama-common.so.1
+  libmtmd.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libmtmd.so.1
+  libllama.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libllama.so.1
+  libggml.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libggml.so.1
+  libggml-base.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libggml-base.so.1
+  libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6
+  /lib64/ld-linux-x86-64.so.2
+  libggml-cpu.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libggml-cpu.so.1
+  libggml-cuda.so.1 => /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin/libggml-cuda.so.1
+  libgomp.so.1 => /lib/x86_64-linux-gnu/libgomp.so.1
+  libcudart.so.13 => /var/tmp/qwen4w/cuda-13.3.1/lib/libcudart.so.13
+  libcublas.so.13 => /var/tmp/qwen4w/cuda-13.3.1/lib/libcublas.so.13
+  libcublasLt.so.13 => /var/tmp/qwen4w/cuda-13.3.1/lib/libcublasLt.so.13
+  libcuda.so.1 => /lib/x86_64-linux-gnu/libcuda.so.1
+  libdl.so.2 => /lib/x86_64-linux-gnu/libdl.so.2
+  libpthread.so.0 => /lib/x86_64-linux-gnu/libpthread.so.0
+  librt.so.1 => /lib/x86_64-linux-gnu/librt.so.1
+RUNPATH: /var/tmp/qwen4w/home/dev/qwen4-builds/4897f076/llama.cpp/build/bin:
+
+== sha256 (files, symlinks resolved) ==
+  file                                     sha256
+  llama-server                             bc368c24013bc8d5e8ca8175981fe8bec36ff9eaeff094bcecfb0e01addab857
+  llama-bench                              80dabe9b48c6a0f64b763c8b1e7ab39367e333a01527f508b633c2909b398f72
+  llama-cli                                9094e411d446568f70d68326d76511c85ebda2e0439a91a91c2020d85db9e5e5
+  llama-perplexity                         fb608457c66059156bfaca0dee31556d32c46c550d8acba14719e7e9489eb914
+  libggml-base.so                          -> libggml-base.so.1
+  libggml-base.so.1                        -> libggml-base.so.1.2.0
+  libggml-base.so.1.2.0                    673f6d1090886a0e5965ac305bff5e21178bb23d7ebe863cbd86a98f0ae1be81
+  libggml-cpu.so                           -> libggml-cpu.so.1
+  libggml-cpu.so.1                         -> libggml-cpu.so.1.2.0
+  libggml-cpu.so.1.2.0                     b490e047397121c07ce4c9f84412715b9d118717acc81cb42ce0b82eb6ebdf68
+  libggml-cuda.so                          -> libggml-cuda.so.1
+  libggml-cuda.so.1                        -> libggml-cuda.so.1.2.0
+  libggml-cuda.so.1.2.0                    4f264e17a055b5fea9ab715e56bc9fdd5ecf50fdb996bb2dfa7bdf59247688b7
+  libggml.so                               -> libggml.so.1
+  libggml.so.1                             -> libggml.so.1.2.0
+  libggml.so.1.2.0                         51d19d3bb91c4f89967e45fa4a430181cc1a56f62346652eb9b129ef1eff5352
+  libllama-bench-impl.so                   2925c4344133dc6868986f88ccca7cb400715be2c75b402bad808386875b0feb
+  libllama-cli-impl.so                     f3d28fd3c7e285a565f2c786df71a628ac603eadff10c32a0043084be06ee8ce
+  libllama-common.so                       -> libllama-common.so.1
+  libllama-common.so.1                     -> libllama-common.so.1.1.1
+  libllama-common.so.1.1.1                 f17be306d961d00b520ce61e801faf9dfe66fe8a6eae4e108279c7566382b5ef
+  libllama-perplexity-impl.so              caad86d4ab57b8b6672776d0e1aead838ff8c6cf0f712086cb8a7b9005887c81
+  libllama-server-impl.so                  6bd39caaacb74e2bf9d108e668d6502bce33e40a4a2efb3ebcdd8c0ed2f3c202
+  libllama.so                              -> libllama.so.1
+  libllama.so.1                            -> libllama.so.1.1.1
+  libllama.so.1.1.1                        e84ae70d2285a06cff053fa49c9451bf2a3136a06f4caf8174618de14190b254
+  libmtmd.so                               -> libmtmd.so.1
+  libmtmd.so.1                             -> libmtmd.so.1.1.1
+  libmtmd.so.1.1.1                         50bc86c38e2221bd4a7a30ff13ca4e2fa6d37626982482d2bc9086e0eb0e9b9c
+
+== Flags (every option llama-server --help lists, in its order) ==
+  -h --help --usage --version -cl --cache-list --completion-bash -t --threads -tb --threads-batch -C
+  --cpu-mask -Cr --cpu-range --cpu-strict --prio --poll -Cb --cpu-mask-batch -Crb --cpu-range-batch
+  --cpu-strict-batch --prio-batch --poll-batch -c --ctx-size -n --predict --n-predict -b --batch-size
+  -ub --ubatch-size --keep --swa-full -fa --flash-attn --perf --no-perf -e --escape --no-escape
+  --rope-scaling --rope-scale --rope-freq-base --rope-freq-scale --yarn-orig-ctx --yarn-ext-factor
+  --yarn-attn-factor --yarn-beta-slow --yarn-beta-fast -kvo --kv-offload -nkvo --no-kv-offload
+  --repack -nr --no-repack --no-host -ctk --cache-type-k -ctv --cache-type-v --rpc -lm --load-mode
+  -lzm --lazy-mode --numa -dev --device --list-devices -ot --override-tensor -cmoe --cpu-moe -ncmoe
+  --n-cpu-moe --moe-cache-mib --moe-cache-cpu-share -ncffn --n-cpu-ffn -ngl --gpu-layers
+  --n-gpu-layers -sm --split-mode -ts --tensor-split -mg --main-gpu -fit --fit -fitt --fit-target
+  -fitc --fit-ctx --check-tensors --override-kv --op-offload --no-op-offload --lora --lora-scaled
+  --control-vector --control-vector-scaled --control-vector-layer-range -m --model --ple --shard -mu
+  --model-url -dr --docker-repo -hf -hfr --hf-repo -hff --hf-file -hft --hf-token --log-disable
+  --log-file --log-jsonl --no-log-jsonl --log-colors -v --verbose --log-verbose --offline -lv
+  --verbosity --log-verbosity --log-prefix --no-log-prefix --log-timestamps --no-log-timestamps
+  --spec-draft-type-k -ctkd --cache-type-k-draft --spec-draft-type-v -ctvd --cache-type-v-draft
+  --samplers -s --seed --sampler-seq --sampling-seq --ignore-eos --temp --temperature --top-k --top-p
+  --min-p --top-nsigma --top-n-sigma --xtc-probability --xtc-threshold --typical --typical-p
+  --repeat-last-n --repeat-penalty --presence-penalty --frequency-penalty --dry-multiplier --dry-base
+  --dry-allowed-length --dry-penalty-last-n --dry-sequence-breaker --adaptive-target --adaptive-decay
+  --dynatemp-range --dynatemp-exp --mirostat --mirostat-lr --mirostat-ent -l --logit-bias --grammar
+  --grammar-file -j --json-schema -jf --json-schema-file -bs --backend-sampling --spec-draft-hf -hfd
+  -hfrd --hf-repo-draft --spec-draft-threads -td --threads-draft --spec-draft-threads-batch -tbd
+  --threads-batch-draft --spec-draft-cpu-mask -Cd --cpu-mask-draft --spec-draft-cpu-range -Crd
+  --cpu-range-draft --spec-draft-cpu-strict --cpu-strict-draft --spec-draft-prio --prio-draft
+  --spec-draft-poll --poll-draft --spec-draft-cpu-mask-batch -Cbd --cpu-mask-batch-draft
+  --spec-draft-cpu-strict-batch --cpu-strict-batch-draft --spec-draft-prio-batch --prio-batch-draft
+  --spec-draft-poll-batch --poll-batch-draft --spec-draft-override-tensor -otd --override-tensor-draft
+  --spec-draft-cpu-moe -cmoed --cpu-moe-draft --spec-draft-n-cpu-moe --spec-draft-ncmoe -ncmoed
+  --n-cpu-moe-draft --spec-draft-n-max --spec-draft-n-min --spec-draft-n-ubatch --spec-synth-len
+  --spec-synth-rates --spec-draft-p-split --draft-p-split --spec-draft-p-min --draft-p-min
+  --spec-draft-backend-sampling --no-spec-draft-backend-sampling --spec-draft-sampling
+  --spec-draft-device -devd --device-draft --spec-draft-ngl -ngld --gpu-layers-draft
+  --n-gpu-layers-draft --spec-draft-model -md --model-draft --spec-type --spec-ngram-mod-n-min
+  --spec-ngram-mod-n-max --spec-ngram-mod-n-match --spec-ngram-simple-size-n
+  --spec-ngram-simple-size-m --spec-ngram-simple-min-hits --spec-ngram-map-k-size-n
+  --spec-ngram-map-k-size-m --spec-ngram-map-k-min-hits --spec-ngram-map-k4v-size-n
+  --spec-ngram-map-k4v-size-m --spec-ngram-map-k4v-min-hits --draft --draft-n --draft-max --draft-min
+  --draft-n-min --spec-ngram-size-n --spec-ngram-size-m --spec-ngram-min-hits -lcs
+  --lookup-cache-static -lcd --lookup-cache-dynamic --kv-unified-per-slot -ctxcp --ctx-checkpoints
+  --swa-checkpoints -cms --checkpoint-min-step -cram --cache-ram -kvu --kv-unified -no-kvu
+  --no-kv-unified --cache-idle-slots --no-cache-idle-slots --context-shift --no-context-shift -r
+  --reverse-prompt -sp --special --warmup --no-warmup --spm-infill --pooling -np --parallel -cb
+  --cont-batching -nocb --no-cont-batching -mm --mmproj -mmu --mmproj-url --mmproj-auto --no-mmproj
+  --no-mmproj-auto --mmproj-offload --no-mmproj-offload -mmdev --mmproj-device --image-min-tokens
+  --image-max-tokens --mtmd-batch-max-tokens --video-fps --video-timestamp-interval --video-ffmpeg-dir
+  -a --alias --tags --embd-normalize --host --port --reuse-port --path --cors-origins --cors-methods
+  --cors-headers --cors-credentials --no-cors-credentials --api-prefix --ui-config --webui-config
+  --ui-config-file --webui-config-file --ui-mcp-proxy --webui-mcp-proxy --no-ui-mcp-proxy
+  --no-webui-mcp-proxy --ui-mcp-proxy-allow-private-urls --tools --tools-runtime
+  --allow-unauthenticated-tools --mcp-servers-config --mcp-servers-json -ag --agent -no-ag --no-agent
+  --ui-agent --ui --webui --no-ui --no-webui --connect --connect-code --embedding --embeddings
+  --rerank --reranking --api-key --api-key-file --ssl-key-file --ssl-cert-file --chat-template-kwargs
+  -to --timeout --sse-ping-interval --threads-http --cache-prompt --no-cache-prompt --cache-reuse
+  --metrics --props --slots --no-slots --slot-save-path --media-path --media-allow-private-urls
+  --models-dir --models-preset --models-max --models-memory-margin --service-sock --models-autoload
+  --no-models-autoload --jinja --no-jinja --reasoning-format -rea --reasoning --reasoning-effort
+  --reasoning-budget --reasoning-budget-message --reasoning-preserve --no-reasoning-preserve
+  --chat-template --chat-template-file --skip-chat-parsing --no-skip-chat-parsing --prefill-assistant
+  --no-prefill-assistant --chat-input-special --no-chat-input-special -sps --slot-prompt-similarity
+  --lora-init-without-apply --sleep-idle-seconds --log-prompts-dir --tts-lang --tts-voice
+  --embd-gemma-default --fim-qwen-3b-default --fim-qwen-7b-default --fim-qwen-7b-spec
+  --fim-qwen-14b-spec --fim-qwen-30b-default --gpt-oss-20b-default --gpt-oss-120b-default
+  --vision-gemma-4b-default --vision-gemma-12b-default --spec-default
+
+== CUDA libraries beside the build ==
+  libcudart.so.13.3.29                     9f92e4c3f7e14d0fed69ef876a45d4255a2dc88cb552a673a90ce881c26282fe
+  libcublas.so.13.6.0.2                    01dd70979e68625846e9a5edcba531d3798498b866aa1c925cc25d60f63fe680
+  libcublasLt.so.13.6.0.2                  93c275af70b6d39fbd9b78cbc925ad9a9a0a81189aaec1521a951119ebe72da3
+
+== Device code against the study host's build ==
+(docs/builds/4897f0762-upstream.PROVENANCE.txt)
+sm_86 cubins extracted from each libggml-cuda.so.1.2.0 with cuobjdump: 170 on each. Kernels in them: 7,091 on
+each, and every kernel's code bytes are the same on both, compared by symbol name with the hashes of source
+paths in the names replaced.

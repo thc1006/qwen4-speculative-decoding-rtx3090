@@ -1,0 +1,233 @@
+"""Phase W's schedule, prompts, units, watcher and driver (bench/w_run.py, bench/w_units.py, bench/w_watch.py,
+bench/w_prompts.py, analysis/w_predictions.py)."""
+from __future__ import annotations
+
+import collections
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "analysis"))
+sys.path.insert(0, str(ROOT / "bench"))
+import t_predictions as T  # noqa: E402
+import t_run  # noqa: E402
+import w_control  # noqa: E402
+import w_predictions as W  # noqa: E402
+import w_prompts  # noqa: E402
+import w_run  # noqa: E402
+import w_units  # noqa: E402
+import w_watch  # noqa: E402
+
+
+def scratch(case: unittest.TestCase) -> Path:
+    d = tempfile.TemporaryDirectory(prefix="qwen4-w-run-")
+    case.addCleanup(d.cleanup)
+    return Path(d.name)
+
+
+class TheSchedule(unittest.TestCase):
+    def test_each_round_holds_each_clock_pair_once_and_each_block_each_arm_once(self):
+        s = W.schedule()
+        self.assertEqual(len(s), W.ROUNDS * len(W.CLOCKS))
+        for r in range(1, W.ROUNDS + 1):
+            self.assertEqual(sorted(x["clock"] for x in s if x["round"] == r), sorted(W.CLOCKS))
+            self.assertEqual([x["block"] for x in s if x["round"] == r], [1, 2, 3, 4])
+        for x in s:
+            self.assertEqual(sorted(x["arms"]), sorted(W.ARMS))
+
+    def test_the_clock_pairs_hold_each_place_once_over_the_rounds(self):
+        places = collections.Counter((x["clock"], x["block"]) for x in W.schedule())
+        self.assertEqual(set(places.values()), {1})
+
+    def test_the_arms_are_the_registered_seven(self):
+        self.assertEqual(W.ARMS, ("baseline-u4897f07-mtp1207", "spec-mtpe-n1-u4897f07-mtp1207",
+                                  "spec-mtpe-n2-u4897f07-mtp1207", "spec-mtpe-n3-u4897f07-mtp1207",
+                                  "spec-mtpe-n4-u4897f07-mtp1207", "spec-mtpe-n2-u4897f07-mtp1207-think0",
+                                  "spec-mtpe-n3-u4897f07-mtp1207-think0"))
+        self.assertEqual(W.CLOCKS, ((1695, 9501), (1200, 9501), (1695, 5001), (1200, 5001)))
+
+    def test_fifteen_comparisons_each_against_depth_2_and_the_reference(self):
+        self.assertEqual(len(W.COMPARISONS), 15)
+        self.assertNotIn(W.REF, {c for c, _, _ in W.COMPARISONS})
+        self.assertNotIn(2, {d for _, _, d in W.COMPARISONS})
+        self.assertAlmostEqual(W.LEVEL, 1 - 0.05 / 15)
+
+    def test_the_verdicts(self):
+        for lo, hi, want in ((-0.005, 0.005, "not clearly changed"), (0.011, 0.02, "changed, higher"),
+                             (-0.02, -0.011, "changed, lower"), (0.005, 0.02, "undecided"),
+                             (-0.02, 0.02, "undecided")):
+            with self.subTest(lo=lo, hi=hi):
+                self.assertEqual(W.verdict(lo, hi), want)
+
+    def test_the_predictions_come_from_phase_ks_report(self):
+        e = W.k_elasticity()
+        self.assertEqual(sorted(e), [0, 1, 2, 3])
+        self.assertLess(e[3], e[2])
+        self.assertLess(e[2], e[1])
+        self.assertLess(e[1], e[0])
+        self.assertLess(W.predicted_change(0, 1200), 1)
+        self.assertGreater(W.predicted_change(3, 1200), 1)
+
+    def test_the_section_is_in_the_registration_once(self):
+        text = (ROOT / "PREREGISTRATION.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count(W.section().rstrip("\n")), 1)
+        self.assertEqual(len(re.findall(r"^## Phase W:", text, re.M)), 1)
+
+    def test_the_planning_output_is_current(self):
+        out = subprocess.run([sys.executable, "analysis/w_predictions.py"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=120, check=True).stdout
+        self.assertEqual(out, (ROOT / "analysis" / "w_predictions_output.md").read_text(encoding="utf-8"))
+
+
+class ThePrompts(unittest.TestCase):
+    def test_the_file_is_the_one_bench_w_prompts_writes(self):
+        self.assertEqual(w_prompts.check(), 0)
+        lines = (ROOT / W.PROMPTS).read_bytes().split(b"\n")
+        self.assertEqual(len([x for x in lines if x]), W.N_PROMPTS)
+
+
+class TheWatcher(unittest.TestCase):
+    def sample(self, gr, mem):
+        return {"t": 0.0, "gpu": {"procs": [{"pid": 7, "mib": 20000, "ours": True}], "used_mib": [20500, 20500],
+                                  "util": 90, "mem_mhz": mem, "gr_mhz": gr, "power_w": 200.0, "temp_c": 60,
+                                  "limit_w": 350.0, "enforced_w": 350.0, "reasons": 0,
+                                  "proc_use": {"ours": 90, "other": 0}},
+                "swap_kb": 0, "busy_s": 0.0, "unit_usec": 0.0, "stop_file": False}
+
+    def test_either_clock_other_than_the_blocks_is_off(self):
+        c = w_watch.Checker(None, (1200, 5001))
+        for gr, mem, off in ((1200, 5001, False), (1215, 5001, True), (1200, 9501, True), (2100, 9751, True)):
+            with self.subTest(gr=gr, mem=mem):
+                self.assertIs(c.off_clock(self.sample(gr, mem)["gpu"]), off)
+
+    def test_the_share_voids_a_block_over_one_percent(self):
+        for off, broken in ((1, False), (2, True)):
+            with self.subTest(off=off):
+                c = w_watch.Checker(None, (1695, 9501))
+                for i in range(100):
+                    s = self.sample(1700 if i < off else 1695, 9501)
+                    s["t"] = float(i)
+                    c.feed(s)
+                c.end()
+                self.assertEqual("clock" in c.broken, broken, c.broken)
+
+    def test_its_stop_file_is_phase_ws(self):
+        self.assertEqual(w_watch.Checker.STOP_FILE, "/var/tmp/qwen4w-stop")
+
+
+class TheUnits(unittest.TestCase):
+    PILOT = "/var/tmp/qwen4w/home/dev/qwen4-speculative-decoding-rtx3090/results/pilot/wload_20270102_210000"
+
+    def test_a_rounds_units_lock_each_blocks_clocks_and_chain(self):
+        for rnd in range(1, W.ROUNDS + 1):
+            units = w_units.session_units("acct", rnd, "20270102_220000", self.PILOT)
+            blocks = [g for g, x in enumerate(W.schedule()) if x["round"] == rnd]
+            self.assertEqual(list(units), [f"qwen4w-b{g:02d}.service" for g in blocks])
+            for i, g in enumerate(blocks):
+                text = units[f"qwen4w-b{g:02d}.service"]
+                core, mem = W.schedule()[g]["clock"]
+                with self.subTest(g=g):
+                    self.assertIn(f"ExecStartPre=+/usr/bin/nvidia-smi -lgc {core},{core}\n", text)
+                    self.assertIn(f"ExecStartPre=+/usr/bin/nvidia-smi -lmc {mem},{mem}\n", text)
+                    self.assertIn(f"--block {g} --session 20270102_220000 --pilot-dir {self.PILOT}\n", text)
+                    want = [f"OnSuccess=qwen4w-b{blocks[i + 1]:02d}.service"] if i + 1 < len(blocks) else []
+                    self.assertEqual(re.findall(r"^OnSuccess=.*$", text, re.M), want)
+                    self.assertNotIn("@", text)
+
+    def test_every_unit_unlocks_and_restarts_the_boot_service(self):
+        units = w_units.pilot_unit("acct") | w_units.session_units("acct", 1, "20270102_220000", self.PILOT)
+        for name, text in units.items():
+            lines = text.split("\n")
+            post = [x for x in lines if x.startswith("ExecStopPost=")]
+            with self.subTest(name=name):
+                self.assertEqual(post[:3], ["ExecStopPost=-+/usr/bin/nvidia-smi -rgc",
+                                            "ExecStopPost=-+/usr/bin/nvidia-smi -rmc",
+                                            "ExecStopPost=-+/usr/bin/systemctl try-restart nvidia-overclock.service"])
+                self.assertIn("User=acct", lines)
+                self.assertIn("NoNewPrivileges=yes", lines)
+
+    def test_the_pilot_locks_the_reference_clocks(self):
+        text = w_units.pilot_unit("acct")["qwen4w-pilot.service"]
+        self.assertIn("-lgc 1695,1695\n", text)
+        self.assertIn("-lmc 9501,9501\n", text)
+        self.assertIn("bench/w_run.py --pilot\n", text)
+
+    def test_an_argument_that_could_reach_a_root_command_is_refused(self):
+        for account, stamp, path in (("a b", "20270102_220000", self.PILOT), ("root;x", "20270102_220000", self.PILOT),
+                                     ("acct", "now", self.PILOT), ("acct", "20270102_220000", "results/pilot/x"),
+                                     ("acct", "20270102_220000", "/x y")):
+            with self.subTest(account=account, stamp=stamp, path=path), self.assertRaises(ValueError):
+                w_units.session_units(account, 1, stamp, path)
+
+
+class TheDriver(unittest.TestCase):
+    def test_it_runs_only_in_its_blocks_unit(self):
+        self.assertEqual(w_run.unit_of(None), "qwen4w-pilot.service")
+        self.assertEqual(w_run.unit_of(3), "qwen4w-b03.service")
+        got = w_run.own_cgroup("qwen4w-b03.service", "0::/system.slice/qwen4w-b03.service\n")
+        self.assertEqual(got, Path("/sys/fs/cgroup/system.slice/qwen4w-b03.service"))
+        for text in ("0::/system.slice/qwen4w-b04.service\n", "0::/user.slice/x.scope\n", "1:x:/a\n"):
+            with self.subTest(text=text), self.assertRaises(t_run.Stop):
+                w_run.own_cgroup("qwen4w-b03.service", text)
+
+    def test_a_block_waits_for_the_rounds_earlier_blocks(self):
+        d = scratch(self)
+        self.assertEqual(w_run.earlier_blocks(d, 4), [])
+        self.assertEqual(w_run.earlier_blocks(d, 6),
+                         ["block b04 of this session is not complete", "block b05 of this session is not complete"])
+        (d / "b04").mkdir()
+        (d / "b04" / "BLOCK_COMPLETE").write_text("x", encoding="utf-8")
+        self.assertEqual(w_run.earlier_blocks(d, 6), ["block b05 of this session is not complete"])
+
+    def test_a_blocks_one_invocation_and_the_pilots(self):
+        x = W.schedule()[5]
+        self.assertEqual(w_run.arms_env(5), {"BENCH_ARMS": ",".join(x["arms"]), "BENCH_REPEATS": "1",
+                                             "BENCH_ORDER": "cyclic", "BENCH_BLOCK": "5"})
+        self.assertEqual(w_run.arms_env(None), {"BENCH_ARMS": ",".join(W.schedule()[0]["arms"]),
+                                                "BENCH_REPEATS": "1", "BENCH_ORDER": "cyclic",
+                                                "BENCH_LOAD_PILOT": "on"})
+
+    def test_the_watcher_is_told_the_blocks_clocks(self):
+        d = w_run.Driver(Path("/o"), {}, Path("/cg"), (1200, 5001))
+        argv = d.watcher_argv(0.25)
+        self.assertEqual(argv[:4], ["taskset", "-c", W.SAMPLER_CPU, sys.executable])
+        self.assertEqual(argv[4:], ["bench/w_watch.py", "/o", "--cgroup", "/cg", "--core", "1200", "--mem", "5001",
+                                    "--cpu-median", "0.25"])
+
+    def test_the_environment_is_phase_ts_with_phase_ws_switch(self):
+        base = {"BENCH_S_RUN": "on", "BENCH_T_RUN": "on", "BENCH_PROMPT_FILE_SHA": "s", "LLAMA_SERVER_BIN": "/b",
+                "LD_LIBRARY_PATH": "/t", "BENCH_BUILD_RECORD_SHA": "t"}
+        for pilot, sha in ((False, W.PROMPTS_SHA), (True, "s")):
+            with self.subTest(pilot=pilot), mock.patch.object(t_run, "runner_env", return_value=dict(base)):
+                e = w_run.runner_env(pilot, {}, "/b")
+                self.assertNotIn("BENCH_S_RUN", e)
+                self.assertNotIn("BENCH_T_RUN", e)
+                self.assertEqual((e["BENCH_W_RUN"], e["BENCH_PROMPT_FILE_SHA"], e["BENCH_BUILD_RECORD_SHA"],
+                                  e["LD_LIBRARY_PATH"], e["BENCH_PIN_CPUS"]),
+                                 ("on", sha, W.BUILD_RECORD_SHA, w_run.CUDA_LIB, T.SERVER_CPUS))
+
+
+class TheControl(unittest.TestCase):
+    def test_depth_4s_floor_and_phase_ss_at_1_to_3(self):
+        self.assertAlmostEqual(W.FLOORS[4], 0.191 * 0.191 / 0.256)
+        import s_control as SC
+        floors, why = SC.registered_floors()
+        self.assertIsNone(why)
+        self.assertEqual(w_control.floor_problems(floors), [])
+        self.assertTrue(w_control.floor_problems({**floors, 1: 0.3}))
+
+    def test_the_pilots_manifest_is_phase_ts_with_this_phases_values(self):
+        m = w_control.manifest_expected({}, "tree", "/new", ["p1", "p2"])
+        for k in ("s_run", "t_run", "s_sub_blocks"):
+            self.assertNotIn(k, m)
+        self.assertEqual((m["w_run"], m["build_record"]["sha256"], sorted(m["arms"])),
+                         (True, W.BUILD_RECORD_SHA, sorted(W.ARMS)))
+
+
+if __name__ == "__main__":
+    unittest.main()

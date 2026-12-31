@@ -291,9 +291,12 @@ class Driver:
         self.watcher = None
         self.pids = out / ".pids"
 
-    def start_watcher(self, median: float | None) -> None:
-        argv = ["taskset", "-c", T.SAMPLER_CPU, sys.executable, "bench/t_watch.py", str(self.out),
+    def watcher_argv(self, median: float | None) -> list[str]:
+        return ["taskset", "-c", T.SAMPLER_CPU, sys.executable, "bench/t_watch.py", str(self.out),
                 "--cgroup", str(self.cg)] + (["--cpu-median", repr(median)] if median is not None else [])
+
+    def start_watcher(self, median: float | None) -> None:
+        argv = self.watcher_argv(median)
         with open(self.out / "watch.console", "w") as log:
             self.watcher = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         for _ in range(100):
