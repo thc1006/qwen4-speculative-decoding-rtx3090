@@ -238,20 +238,20 @@ class TheTexts(unittest.TestCase):
         rec = DS.order_record()
         self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
         self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
-        self.assertEqual(DS.MANIFESTS[-7:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
+        self.assertEqual(DS.MANIFESTS[-8:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
                                              ("P", "p1_20261218_092059", "sq1"), ("Q", "q1_20261224_162816", "sq1"),
                                              ("R", "r1_20261227_091754", "sq1"), ("S", "s1_20261228_122242", "sq1"),
-                                             ("S", "s1_20261229_032951", "sq1")])
-        # Phases N's, P's, Q's, R's and S's registrations were merged on GitHub before their runs, S's before its first
+                                             ("S", "s1_20261229_032951", "sq1"), ("T", "t1_20261231_141350", "sq1")])
+        # the registrations of Phases N, P, Q, R, S and T were merged on GitHub before their runs, S's before its first
         later = (("N", "n1_20261216_103002"), ("P", "p1_20261218_092059"), ("Q", "q1_20261224_162816"),
-                 ("R", "r1_20261227_091754"), ("S", "s1_20261228_122242"))
-        for i, (ph, run) in enumerate(later, start=-5):
+                 ("R", "r1_20261227_091754"), ("S", "s1_20261228_122242"), ("T", "t1_20261231_141350"))
+        for i, (ph, run) in enumerate(later, start=-6):
             with self.subTest(phase=ph):
                 r = rec["rows"][i]
                 self.assertEqual((r["phase"], r["run"]), (ph, run))
                 self.assertLess(r["merged"][1], r["start"])
         # each run's commit is its manifest's
-        for m, (_, run, _) in zip(rec["manifests"][-6:], DS.MANIFESTS[-6:]):
+        for m, (_, run, _) in zip(rec["manifests"][-7:], DS.MANIFESTS[-7:]):
             with self.subTest(run=run):
                 env = (ROOT / "results" / run / "env.txt").read_text(encoding="utf-8")
                 self.assertEqual(m["commit"], re.search(r"^git: ([0-9a-f]{9})", env, re.M).group(1))
@@ -411,14 +411,14 @@ class TheCrossPhaseFacts(unittest.TestCase):
 
     def test_the_hand_written_sentences_are_the_records(self):
         text, rec = joined(readme()), DS.upstream()
-        # the build of Phases N, P, Q, R and S, in Phase H's finding and on its page
+        # the build of Phases N, P, Q, R, S and T, in Phase H's finding and on its page
         self.assertEqual(text.count(DS.later_build_sentence()), 2)
         # Phase B, before #33682, which 4897f0762 holds; the quote is the pull request's own words
         i682 = rec["items"]["33682"]
         self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
         self.assertIn("This ran on a274a3948, before pull request #33682 gave q8_0 the decode kernel f16 already "
-                      "used; 4897f0762, the build of Phases N, P, Q, R and S, contains it", text)
-        self.assertEqual(text.count("4897f0762, the build of Phases N, P, Q, R and S, contains it"), 2)
+                      "used; 4897f0762, the build of Phases N, P, Q, R, S and T, contains it", text)
+        self.assertEqual(text.count("4897f0762, the build of Phases N, P, Q, R, S and T, contains it"), 2)
         # no phase compared the two cache types on that build: every server of Phases R and S kept q8_0
         for ph in ("R", "S"):
             self.assertEqual({x[1:3] for x in DS.later()[ph]["servers"]["qwen4"]}, {("q8_0", "q8_0")})
@@ -775,6 +775,61 @@ class TheTreeAsCommitted(unittest.TestCase):
                     self.fail(f"the temperature count read the pending run: {e}")
                 self.assertEqual(got, vram)
 
+    def test_the_heat_is_of_nvidia_smis_runs(self):
+        # Phase T's host sampled with NVML, not nvidia-smi: its run has no telemetry.csv and its flags are stated apart
+        try:
+            h = DS.heat.__wrapped__()
+        except (OSError, KeyError) as e:
+            self.fail(f"the heat read Phase T's run: {e}")
+        self.assertNotIn("T", h["runs"])
+
+    def test_the_second_hosts_row_is_its_records(self):
+        self.assertIn("Linux 7.0.0-44-generic", DS.second_host_row())
+        run = ROOT / "results" / DS.RUN_OF["T"]
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / run.name).mkdir()
+            env = (run / "env.txt").read_text(encoding="utf-8")
+            doctored = env.replace("kernel: 7.0.0-44-generic", "kernel: 7.0.0-45-generic")
+            self.assertNotEqual(doctored, env)
+            (Path(d) / run.name / "env.txt").write_text(doctored, encoding="utf-8")
+            with mock.patch.object(DS, "RES", Path(d)), self.assertRaises(SystemExit) as e:
+                DS.second_host_row()
+        self.assertIn("is not its env.txt's", str(e.exception))
+
+    def test_only_phase_t_may_not_try_the_memory_temperature(self):
+        import q_results as QR
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "results" / "r1_20000101_000000" / "sq1"
+            run.mkdir(parents=True)
+            (run / "x__rep0.json").write_text(json.dumps({"vram_temp_before": QR.NOT_TRIED}), encoding="utf-8")
+            with mock.patch.object(QR, "ROOT", Path(d)), self.assertRaises(SystemExit) as e:
+                QR.vram_runs.__wrapped__()
+        self.assertIn("did not try to read the memory temperature", str(e.exception))
+
+    def test_the_checkpoints_are_read_in_phase_ts_run_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            res = Path(d) / "results"
+            res.mkdir()
+            t = DS.RUN_OF["T"]
+            for p in (ROOT / "results").iterdir():
+                if p.name != t:
+                    (res / p.name).symlink_to(p)
+            logs = sorted((ROOT / "results" / t / "sq1" / "server_logs").glob("*.log"))
+            out = res / t / "sq1" / "server_logs"
+            out.mkdir(parents=True)
+            for p in logs[1:]:
+                (out / p.name).symlink_to(p)
+            text = logs[0].read_text(encoding="utf-8", errors="replace")
+            said = "context checkpoints enabled, max = 32"
+            self.assertIn(said, text)
+            (out / logs[0].name).write_text(text.replace(said, "context checkpoints enabled, max = 8"), encoding="utf-8")
+            dirs = DS.heat()["dirs"]
+            # ROOT too: the refusal names each log relative to it, and it is worded before the check
+            with mock.patch.object(DS, "RES", res), mock.patch.object(DS, "ROOT", Path(d)), \
+                    mock.patch.object(DS, "heat", lambda: {"dirs": dirs}), self.assertRaises(SystemExit) as e:
+                DS.checkpoints.__wrapped__()
+        self.assertIn("does not say checkpoints were on", str(e.exception))
+
     def test_the_ancestry_is_of_the_committed_runs_alone(self):
         from unittest import mock
         with mock.patch.object(DS, "committed_envs", lambda: []), \
@@ -1084,6 +1139,30 @@ class TheTextsRefuse(unittest.TestCase):
             with self.assertRaises(SystemExit) as e:
                 DS.texts()
         self.assertIn(why, str(e.exception))
+
+    def test_phase_ts_server_lines_are_phase_ss(self):
+        real = DS.run_records
+        cpus = ["taskset", "-c", "0-15"]
+        for name, change in (("other CPUs", lambda a: [*cpus, *a[3:]]),
+                             ("a flag dropped", lambda a: [x for x in a if x != "--no-webui"])):
+            def doctored(run, change=change):
+                got = real(run)
+                if run != DS.RUN_OF["T"]:
+                    return got
+                return [(x, y, dict(r, argv=change(r["argv"]))) for x, y, r in got]
+            # the subTest holds the refusal and its words: opened in one with statement beside assertRaises, it
+            # would take the failure and go on to read an exception that was never raised
+            with self.subTest(changed=name):
+                with mock.patch.object(DS, "run_records", doctored), self.assertRaises(SystemExit) as e:
+                    DS.texts()
+                self.assertIn("Phase T's server lines are not Phase S's", str(e.exception))
+
+    def test_phase_ts_prompts_are_phase_ss(self):
+        real = DS.prompt_file_sha
+        with mock.patch.object(DS, "prompt_file_sha", lambda run: "another" if run == DS.T_RUN else real(run)), \
+                self.assertRaises(SystemExit) as e:
+            DS.texts()
+        self.assertIn("Phase T's prompts are not Phase S's", str(e.exception))
 
     def test_another_run_graded(self):
         self.refused("graded_runs", ["n1", "p1", "q1"], "the runs graded")

@@ -15,6 +15,7 @@ import json
 import re
 import sys
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,7 @@ import disclosures as DS  # noqa: E402
 import figures as FIG  # noqa: E402
 import s_results as SR  # noqa: E402
 import summary as SUM  # noqa: E402
+import t_results as TR  # noqa: E402
 from k_results import para  # noqa: E402
 
 need = DS.need
@@ -178,6 +180,11 @@ def facts() -> dict:
     t = SR.facts()["table"]
     f["s_off"] = tuple(shown(float(t["off", f"depth {n} over no speculation"][0])) for n in (2, 3))
 
+    # Phase T: the same conditions on the second host; TR.facts() stops unless the rule gives depth 2 and bears it
+    # out there too, with every response the same text as Phase S's
+    f["t"] = TR.facts()
+    need(TR.beside_s() <= Decimal("0.020"), "Phase T did not agree with Phase S within 0.020")
+
     # which registrations were merged on GitHub before their runs, from the record of the order
     order = json.loads(doc("docs/registration_order.json"))["rows"]
     early = ["L1", "L2", "L3", "A", "B"]
@@ -201,7 +208,7 @@ def facts() -> dict:
     need("The first, 20.5 GB, goes on the card. The second, 11.5 GB," in joined(host), "the file sizes changed")
     upstream = joined(doc("docs/upstream.md"))
     need("a274a3948 is the build of Phases L1 to H; the #33778 build, that commit with #33778 cherry-picked, the "
-         "build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q, R and S." in upstream,
+         "build of Phases H to K; and 4897f0762 the upstream build of Phases N, P, Q, R, S and T." in upstream,
          "the builds by phase changed")
 
     # the sentences of "not covered", held to the full list, the prompt files and the runs that were graded
@@ -224,7 +231,7 @@ def facts() -> dict:
     # the phase index, in run order
     f["phases"] = re.findall(PHASE_RE, doc("docs/phases/README.md"), re.M)
     need([x[0] for x in f["phases"]] == ["L1", "L2", "L3", "A", "B", "D", "E", "F", "G", "H", "M", "I", "J", "K",
-                                         "N", "P", "Q", "R", "S"], "the phase index lists other phases")
+                                         "N", "P", "Q", "R", "S", "T"], "the phase index lists other phases")
     return f
 
 
@@ -266,6 +273,7 @@ PHASE_ANCHORS = {
     "Q": ("q-mtp-at-the-files-default-sampling-on-phase-ns-build",),
     "R": ("r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks",),
     "S": ("s-the-draft-depth-on-100-prompts-not-used-to-choose-it",),
+    "T": ("t-phase-ss-single-request-conditions-on-a-second-host",),
 }
 # at stock clocks, the page's short question and answer, and the words of the index's answer it rests on
 ANSWERS = {
@@ -292,6 +300,8 @@ ANSWERS = {
     "S": ("Does depth 2 hold on prompts not used to choose it?",
           "Yes, with one request at a time. With two and four in flight: not decided.",
           ("With one request at a time, yes", "With two and four in flight, not decided.")),
+    "T": ("Does a second host give the same depth?", "Yes, with one request at a time.",
+          ("Yes: depth 2, thinking on and off",)),
 }
 
 
@@ -410,6 +420,7 @@ def page(f: dict) -> str:
              f"shown, and depth 3's estimate was higher, {s3} against {s2} times no speculation. With two and four",
              "requests in flight the new prompts did not decide the depth, and the setting stays.",
              "[S](docs/phases/s.md)"),
+        para(*f["t"]["readme"], "[T](docs/phases/t.md)"),
         "### Power limit",
         para(f"At 350 W, depth 2 kept {p350[0]:.3f} of its rate at 420 W and used {shown(p350[3])} of the energy per",
              f"token; at 220 W, {shown(p220[0])} and {shown(p220[3])}. At every limit it was faster than no",
@@ -432,17 +443,19 @@ def page(f: dict) -> str:
              "Which of the two offsets matters is not known. [The crashes](docs/crashes.md)."),
         "## What these results do not cover",
         "\n".join(para(*x, initial="- ", indent="  ") for x in (
-            ("One card, in one virtual machine. No other GPU, host or bare metal.",),
-            ("Other work ran on the host beside some phases, including a shell loop from another project during",
+            ("Two RTX 3090 cards, in two hosts. Every phase but T ran in one virtual machine; Phase T ran Phase",
+             "S's single-request conditions on a second, bare-metal host. No other GPU."),
+            ("Other work ran on the first host beside some phases, including a shell loop from another project during",
              "Phases L1 to D3; the",
              "[appendix](PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases) and the",
              "phases' errata say what."),
             ("Each phase's comparisons ran in one session. Phase A was repeated whole a day later and agreed within",
              "0.001. Phase P ran one of Phase N's comparisons again, and Phase R three of Phase P's; they agreed",
-             "within 0.007 and 0.003."),
+             "within 0.007 and 0.003. Phase T ran Phase S's ten comparisons with one request at a time again on the",
+             "second host; they agreed within 0.020."),
             ("The prompts are MT-Bench's 40 first turns, two sets of 100 from dolly, GSM8K and HumanEval, and eight",
              f"long documents. Phases H, M, I, K, N, P, Q and R all ran the first set ({s['lengths'][0]} to",
-             f"{s['lengths'][2]} tokens long, median {s['lengths'][1]}), and Phase S the second. Only the draft depth,",
+             f"{s['lengths'][2]} tokens long, median {s['lengths'][1]}), and Phases S and T the second. Only the draft depth,",
              "at temperature 0, was tested on prompts held out."),
             ("In Phase Q, which sampled at the model file's defaults, the settings compared sent each prompt with one",
              "seed, and each setting gave it the same response in every block. Its intervals therefore cover timing",
@@ -491,7 +504,8 @@ def page(f: dict) -> str:
             "|---|---|",
             "| GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W unless a phase set it |",
             f"| Host | {f['host']} |",
-            "| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R, S) |",
+            f"| Second host (T) | bare metal, {f['t']['cpu']}, RTX 3090 at 350 W, driver {f['t']['driver']} |",
+            "| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R, S, T) |",
             "| Weights | `unsloth/Qwen4-35B-A3B-GGUF`, UD-IQ4_XS: 20.5 GB on the card and an 11.5 GB n-gram table read "
             "by the CPU |"]),
         para(f"{anchors('other-measurements')}[Revisions, hashes, compiler and CPU pinning](docs/host.md). Earlier",

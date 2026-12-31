@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "analysis"))
 import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
 import s_results as SRS  # noqa: E402
+import t_results as TR  # noqa: E402
 
 RUN = ROOT / "results" / "q1_20261224_162816"
 REPORT = (ROOT / "analysis" / f"q_report_{RUN.name}.md").read_text(encoding="utf-8")
@@ -189,15 +190,17 @@ class TheTexts(unittest.TestCase):
         self.assertIn(results, doc("PREREGISTRATION.md"))
         # the page is the printed section and nothing else
         self.assertEqual(doc("docs/phases/q.md"), self.t["docs/phases/q.md, the Phase Q section"] + "\n")
-        # the bullet is followed by Phase R's, and the row by Phase R's, which ends the index
+        # the bullet is followed by Phases R's, S's and T's, and the row by theirs, which end the index
         found, index = doc("docs/findings.md"), doc("docs/phases/README.md")
-        rt, st = RRS.texts(), SRS.texts()
+        rt, st, tt = RRS.texts(), SRS.texts(), TR.texts()
         self.assertIn(self.t["docs/findings.md, what it found, Phase Q"] + "\n"
                       + rt["docs/findings.md, what it found, Phase R"] + "\n"
-                      + st["docs/findings.md, what it found, Phase S"] + "\n- **MTP changed the generated text", found)
+                      + st["docs/findings.md, what it found, Phase S"] + "\n"
+                      + tt["docs/findings.md, what it found, Phase T"] + "\n- **MTP changed the generated text", found)
         self.assertTrue(index.endswith("\n" + self.t["docs/phases/README.md, the row of phases, Phase Q"] + "\n"
                                        + rt["docs/phases/README.md, the row of phases, Phase R"] + "\n"
-                                       + st["docs/phases/README.md, the row of phases, Phase S"] + "\n"), index[-300:])
+                                       + st["docs/phases/README.md, the row of phases, Phase S"] + "\n"
+                                       + tt["docs/phases/README.md, the row of phases, Phase T"] + "\n"), index[-300:])
 
     def test_the_script_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_results.py"), str(RUN.relative_to(ROOT))],
@@ -318,8 +321,23 @@ class TheRefusals(unittest.TestCase):
         self.assertIn("In all 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
         readme_part = " ".join(t["docs/limitations.md, not covered: memory temperature"].split())
         self.assertIn("in all 19 of them", readme_part)
-        self.assertIn("In all 19 llama-server runs", readme_part)
+        self.assertIn("On the first host, in all 19 llama-server runs", readme_part)
+        self.assertIn("On the second host, in Phase T, the software flag stood in 17 of 13,415 samples", readme_part)
         self.assertIn("and R's.", readme_part)
+
+    def test_a_hardware_flag_on_the_second_host_is_refused(self):
+        QR.texts(RUN)  # the heat over the runs, cached, is read from the tree's results
+        t = QR.DS.RUN_OF["T"]
+        with tempfile.TemporaryDirectory() as d:
+            res = Path(d)
+            (res / t).mkdir()
+            first, rest = (ROOT / "results" / t / "watch.jsonl").read_text(encoding="utf-8").split("\n", 1)
+            sample = json.loads(first)
+            sample["gpu"]["reasons"] |= 0x40
+            (res / t / "watch.jsonl").write_text(json.dumps(sample) + "\n" + rest, encoding="utf-8")
+            with mock.patch.object(QR.DS, "RES", res), self.assertRaises(SystemExit) as e:
+                QR.texts(RUN)
+        self.assertIn("Phase T's slowdown flags are not as the text says", str(e.exception))
 
 
 if __name__ == "__main__":

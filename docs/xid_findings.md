@@ -198,3 +198,7 @@ prompts other than Phase H's, had no crash in either of its runs (9,600
 requests each, 4,800 of each with MTP and two or four in flight), and neither
 kernel log holds an Xid line (PREREGISTRATION.md, "Phase S results,
 2026-12-29").
+
+Phase T, at stock clock offsets on the second host, on upstream 4897f0762 with
+Phase S's prompts, had no crash in its run (3,200 requests), and its kernel
+log holds no Xid line (PREREGISTRATION.md, "Phase T results, 2027-01-01").

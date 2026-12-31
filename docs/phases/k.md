@@ -50,8 +50,9 @@ The rate was shown lower than at 420 W from 280 W down without speculation and
 at depths 1 and 2, and from 350 W down at depth 3. Energy per token was shown
 lower from 280 W down for every arm, and already at 350 W for depths 2 and 3,
 where the rate fell by less than 2 %. The lowest limit run, 220 W, took the
-least energy per token for every arm. No decision follows: later phases keep
-420 W, and running them at a lower limit would need a phase registered for it.
+least energy per token for every arm. No decision follows: later phases on the
+first host keep 420 W, and running them there at a lower limit would need a
+phase registered for it.
 
 The energy figures are NVML's, the card's own counter and its power field,
 with no external meter: they are read as ratios between arms and limits within

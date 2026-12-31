@@ -75,6 +75,7 @@ tree.
 | [`s_report_s1_20261229_032951.md`](../analysis/s_report_s1_20261229_032951.md) | `python3 analysis/s_report.py results/s1_20261229_032951` |
 | [`s_predictions_output.md`](../analysis/s_predictions_output.md) | `python3 analysis/s_predictions.py` |
 | [`t_predictions_output.md`](../analysis/t_predictions_output.md) | `python3 analysis/t_predictions.py` |
+| [`t_report_t1_20261231_141350.md`](../analysis/t_report_t1_20261231_141350.md) | `python3 analysis/t_report.py results/t1_20261231_141350` |
 
 Phases G and J read prompt files that `bench/g_prompts.py` builds into
 `bench/g_build`, which git does not track, from four books, llama.cpp source
@@ -93,14 +94,16 @@ llama.cpp builds: `build_llamacpp.sh`, `bench/build_pr33778.sh` for the #33778
 tree (checked by its tree id) and, for Phases N, P, Q, R and S, upstream
 4897f0762, made with the steps its
 [record](builds/4897f0762-upstream.PROVENANCE.txt) lists and checked by
-`bench/n_builds.py`. From Phase H on, a driver runs only the builds its phase
-registered, every file at the sha256 their records give and each clone at its
-recorded commit, so a rebuild that does not reproduce them is refused. The
-model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N, P, Q, R
-and S the new file (built by `bench/fetch_mtp1207.py`), for Phase N Qwen3.6's
-file (checked by the sha256 Phase N's section gives) and for D1's draft-model
-setting its drafter (`bench/fetch_drafter.sh`). The prompt inputs: for Phases
-H, I, M, K, N, P, Q, R and S the three sources of Phase H's prompts
+`bench/n_builds.py`; Phase T builds the same commit on its host, as [that
+host's record](builds/4897f0762-second-host.PROVENANCE.txt) lists. From
+Phase H on, a driver runs only the builds its phase registered, every file at
+the sha256 their records give and each clone at its recorded commit, so a
+rebuild that does not reproduce them is refused. The model files: the weights
+(`fetch_quant.sh`), for Phases M, I, J, K, N, P, Q, R, S and T the new file
+(built by `bench/fetch_mtp1207.py`), for Phase N Qwen3.6's file (checked by
+the sha256 Phase N's section gives) and for D1's draft-model setting its
+drafter (`bench/fetch_drafter.sh`). The prompt inputs: for Phases H, I, M, K,
+N, P, Q, R, S and T the three sources of Phase H's prompts
 (`bench/h_prompts.py fetch`), and for Phases G and J the books unpacked as
 above and the packages `bench/g_prompts.py check` imports (numpy, PyYAML and
 jinja2). Tools and host: `fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time`
@@ -111,7 +114,8 @@ the lock file of L1 to L3, A and B, an RTX 3090 with the NVIDIA driver, at
 of L1 to L3 check the power limit and not the offsets), passwordless `sudo`,
 an X server on display :0 for `nvidia-settings`, and a settings file in the
 operator's home directory (`bench/run_a.sh` lines 138 and 139 and the same
-check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`). The
-drivers' checks, in `bench/run_*.sh`, name the rest. The verdict line of the
-last full mutation run, with its commit and date, is kept in
-[`tests/MUTATION_RUN.txt`](../tests/MUTATION_RUN.txt).
+check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`). Phase
+T runs on a second host, prepared as [its harness](../bench/T_HARNESS.md)
+describes. The drivers' checks, in `bench/run_*.sh`, name the rest. The
+verdict line of the last full mutation run, with its commit and date, is kept
+in [`tests/MUTATION_RUN.txt`](../tests/MUTATION_RUN.txt).

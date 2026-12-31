@@ -1211,7 +1211,8 @@ class TheSeed(unittest.TestCase):
     def test_20261230_is_unused(self):
         for p in ["PREREGISTRATION.md", *map(str, (ROOT / "registration_drafts").glob("*")),
                   *map(str, (ROOT / "analysis").glob("*_predictions.py"))]:
-            text = (ROOT / p).read_text(encoding="utf-8", errors="replace")
+            # a run directory's name carries its date and time, as Phase T's load pilot tload_20261230_214912: no seed
+            text = re.sub(r"[a-z]+\d*_\d{8}_\d{6}", "", (ROOT / p).read_text(encoding="utf-8", errors="replace"))
             if Path(p).name == "q_predictions.py":
                 self.assertEqual(re.findall(r"20261230", text), ["20261230"], p)
                 self.assertIn("\nSEED = 20261230\n", text, p)

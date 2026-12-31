@@ -12,11 +12,11 @@ resolves to the newest archived release, and state the release version, as
 [CITATION.cff](CITATION.cff) asks.
 
 **Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s
-memory). Phases G, H, M, I, J, K, N, P, Q, R and S ran at stock clocks. Do not
-compare rates across the two groups.
+memory). Phases G, H, M, I, J, K, N, P, Q, R, S and T ran at stock clocks. Do
+not compare rates across the two groups.
 
-**Status, 2026-12-29:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
-H, M, I, J, K, N, P, Q, R and S have run.
+**Status, 2027-01-01:** phases L1 to L3, A, its replication A2, B, D, E, F, G,
+H, M, I, J, K, N, P, Q, R, S and T have run.
 
 ## What it found
 
@@ -114,6 +114,13 @@ against 1.51 times no speculation. With two and four requests in flight the
 new prompts did not decide the depth, and the setting stays.
 [S](docs/phases/s.md)
 
+On a second host (bare metal, its RTX 3090 at 350 W), the same rule on the
+same prompts also gave depth 2 with thinking on, and depth 2 was shown not
+more than 2 % slower than depth 3. On a second host (bare metal, its RTX 3090
+at 350 W), the same rule on the same prompts also gave depth 2 with thinking
+off; whether depth 2 is within 2 % of depth 3 was not shown there.
+[T](docs/phases/t.md)
+
 ### Power limit
 
 At 350 W, depth 2 kept 0.995 of its rate at 420 W and used 0.94 of the energy
@@ -177,24 +184,28 @@ In the llama-server phases up to F, all run overclocked, 18 to 36 % of runs
 ended in a GPU hang (Xid 109) while processing a prompt. A run here is one
 setting over the 40 prompts once. In a later replay of prompts alone, 44 of
 821 requests crashed with the clock offsets and none of 9,147 without them.
-Phases G, H, M, I, J, K, N, P, Q, R and S, at stock clocks, had no crash.
+Phases G, H, M, I, J, K, N, P, Q, R, S and T, at stock clocks, had no crash.
 Which of the two offsets matters is not known. [The crashes](docs/crashes.md).
 
 ## What these results do not cover
 
-- One card, in one virtual machine. No other GPU, host or bare metal.
-- Other work ran on the host beside some phases, including a shell loop from
-  another project during Phases L1 to D3; the
+- Two RTX 3090 cards, in two hosts. Every phase but T ran in one virtual
+  machine; Phase T ran Phase S's single-request conditions on a second,
+  bare-metal host. No other GPU.
+- Other work ran on the first host beside some phases, including a shell loop
+  from another project during Phases L1 to D3; the
   [appendix](PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases)
   and the phases' errata say what.
 - Each phase's comparisons ran in one session. Phase A was repeated whole a
   day later and agreed within 0.001. Phase P ran one of Phase N's comparisons
   again, and Phase R three of Phase P's; they agreed within 0.007 and 0.003.
+  Phase T ran Phase S's ten comparisons with one request at a time again on
+  the second host; they agreed within 0.020.
 - The prompts are MT-Bench's 40 first turns, two sets of 100 from dolly, GSM8K
   and HumanEval, and eight long documents. Phases H, M, I, K, N, P, Q and R
-  all ran the first set (36 to 774 tokens long, median 74), and Phase S the
-  second. Only the draft depth, at temperature 0, was tested on prompts held
-  out.
+  all ran the first set (36 to 774 tokens long, median 74), and Phases S and T
+  the second. Only the draft depth, at temperature 0, was tested on prompts
+  held out.
 - In Phase Q, which sampled at the model file's defaults, the settings
   compared sent each prompt with one seed, and each setting gave it the same
   response in every block. Its intervals therefore cover timing and the choice
@@ -275,6 +286,7 @@ later phases; the results are on their pages.
 | <a id="q-mtp-at-the-files-default-sampling-on-phase-ns-build"></a>[Q](docs/phases/q.md) | Which setting at the file's default sampling? | Depth 2 with greedy drafts stays. |
 | <a id="r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks"></a>[R](docs/phases/r.md) | Which setting for thinking off, and for two and four requests in flight? | The new layer at depth 2. |
 | <a id="s-the-draft-depth-on-100-prompts-not-used-to-choose-it"></a>[S](docs/phases/s.md) | Does depth 2 hold on prompts not used to choose it? | Yes, with one request at a time. With two and four in flight: not decided. |
+| <a id="t-phase-ss-single-request-conditions-on-a-second-host"></a>[T](docs/phases/t.md) | Does a second host give the same depth? | Yes, with one request at a time. |
 
 ## Upstream llama.cpp
 
@@ -287,7 +299,8 @@ state of each on 2026-12-26, are in [the table](docs/upstream.md).
 |---|---|
 | GPU | RTX 3090 24 GB, driver 610.43.02, power limit 420 W unless a phase set it |
 | Host | KVM guest, 12 vCPUs of an i9-13900, 31 GiB RAM, Debian 13 |
-| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R, S) |
+| Second host (T) | bare metal, i9-13900K, RTX 3090 at 350 W, driver 580.196.07 |
+| llama.cpp | a274a3948 (L1 to H); with #33778 (H, M, I, J, K); upstream 4897f0762 (N, P, Q, R, S, T) |
 | Weights | `unsloth/Qwen4-35B-A3B-GGUF`, UD-IQ4_XS: 20.5 GB on the card and an 11.5 GB n-gram table read by the CPU |
 
 <a id="other-measurements"></a>[Revisions, hashes, compiler and CPU
