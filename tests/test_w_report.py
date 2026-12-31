@@ -238,6 +238,33 @@ class Refused(unittest.TestCase):
                 b = next(b for b in s["blocks"] if b["g"] == g)
                 self.assertEqual(s["valid"], ok, b["problems"])
 
+    def test_what_a_block_must_record(self):
+        g = self.first_block()
+        d, s = self.load()
+        bdir = d / f"b{g:02d}"
+        order, meta = WR.order_and_meta()
+        for name, text, want in (
+                ("STOPPED.txt", "stopped by the stop file", "STOPPED.txt"),
+                ("kernel.log", "2027-01-02T01:00:00+0800 <host> kernel: NVRM: Xid (PCI:0000:01:00): 31, pid=1, "
+                               "name=<name>\n", "Xid in the kernel log"),
+                ("kernel.log", "KERNEL LOG UNAVAILABLE", "no readable kernel log"),
+                ("kernel.log", "Failed to add match: Permission denied\n", "no readable kernel log"),
+                ("gpu_state_after.txt", "{}", "the card at offsets 0 and 350 W"),
+                ("env.txt", "git: " + "a" * 40 + " 2 modified tracked files\n", "env.txt")):
+            with self.subTest(name=name, want=want):
+                f = bdir / name
+                before = f.read_text(encoding="utf-8") if f.exists() else None
+                f.write_text(text, encoding="utf-8")
+                got = WR.load_block(bdir, template(), build(), order, meta, None)
+                self.assertTrue(any(want in p for p in got["problems"]), got["problems"])
+                if before is None:
+                    f.unlink()
+                else:
+                    f.write_text(before, encoding="utf-8")
+        (bdir / "BLOCK_COMPLETE").unlink()
+        got = WR.load_block(bdir, template(), build(), order, meta, None)
+        self.assertIn("no BLOCK_COMPLETE", got["problems"])
+
     def test_a_manifest_field_other_than_registered(self):
         g = self.first_block()
 

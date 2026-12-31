@@ -226,7 +226,7 @@ def executed_order(got: dict) -> list[str]:
     for arm, a in got["runs"].items():
         rows = (a[0]["res"] or {}).get("rows") if a else None
         if rows:
-            first[arm] = min(r.get("t_start", math.inf) for r in rows)
+            first[arm] = min(r["t_start"] for r in rows)
     return sorted(first, key=first.get)
 
 
@@ -276,11 +276,11 @@ def load_block(bdir: Path, template: dict, build: dict, order: list[str], meta: 
         problems.append("no BLOCK_COMPLETE")
     if not t_gate.recorded_ok(D.read_text(bdir / "gpu_state_after.txt") or ""):
         problems.append("the card at offsets 0 and 350 W after the block is not recorded")
-    kernel = D.read_text(bdir / "kernel.log")
-    if kernel is None or kernel.startswith("KERNEL LOG UNAVAILABLE"):
-        problems.append("no kernel log")
-    elif D.kernel_xids(bdir):
-        problems.append(f"Xid in the kernel log: {D.kernel_xids(bdir)}")
+    xids = D.kernel_xids(bdir)          # None for no file and for text that is not a kernel log, `UNAVAILABLE` too
+    if xids is None:
+        problems.append("no readable kernel log")
+    elif xids:
+        problems.append(f"Xid in the kernel log: {[x[3] for x in xids]}")
     got = read_attempts(bdir, g, template, build, order)
     problems += got["problems"]
     if executed_order(got) != [a for a in x["arms"] if a in executed_order(got)]:

@@ -263,9 +263,10 @@ def section() -> str:
         "is the arm-run.",
         "",
         "**Blocks and sessions that do not pass.** A block does not pass when the driver stopped it, an interference "
-        "rule broke, its manifest or a retry's is not Phase T's judged run's with this phase's values where they "
-        "differ, its build, files or prompts are not the registered ones, its arms did not run in its order, its "
-        "kernel log holds an Xid or could not be read, or an arm has no counted arm-run. A round is read from its "
+        "rule broke, its manifest or a retry's differs from Phase T's judged run's anywhere but where this phase's "
+        "values go, its build, files or prompts are not the registered ones, its arms did not run in its order, its "
+        "kernel log holds an Xid or could not be read, it lacks its completion mark or the card's state after it, or "
+        "an arm has no counted arm-run. A round is read from its "
         "first session, by time, whose four blocks pass; a round with none is run again as a whole session. Every "
         "session and every pilot is published.",
         "",
@@ -283,9 +284,9 @@ def section() -> str:
         "4 against depth 2 with thinking on, and depth 3 against depth 2 with thinking off. For each prompt and round, "
         "y is ln(r_d / r_2) at the pair less ln(r_d / r_2) at the reference pair, r the server's decode rate "
         "(predicted tokens over predicted time). The estimate is Phase H's over prompts and rounds, with "
-        f"{LEVEL * 100:.2f} % intervals (two-sided, 0.05 over the {comparisons}). A prompt needs all four requests in "
-        f"{MIN_ROUNDS} of the {ROUNDS} rounds; a comparison with more than {MAX_SHORT} prompts short of them is not "
-        "judged.",
+        f"{LEVEL * 100:.2f} % intervals (two-sided, 0.05 over the {comparisons}). A prompt gives y for a round when "
+        f"all four of its requests count, and needs y in {MIN_ROUNDS} of the {ROUNDS} rounds; a comparison with more "
+        f"than {MAX_SHORT} prompts short of that is not judged.",
         "",
         "| interval | verdict |",
         "|---|---|",
@@ -301,8 +302,8 @@ def section() -> str:
         "**Also reported, with no verdict.** Each arm's rate at each pair, the fastest depth with thinking on at each "
         "pair, and the card's power and temperature under load.",
         "",
-        "**Predictions.** Guesses from Phase K's figures, taken to the second host; no verdict depends on them. With "
-        "4 rounds a change near 1 % may come out undecided.",
+        "**Predictions.** Guesses from Phase K's elasticities, measured on the study host; no verdict depends on "
+        "them. With 4 rounds a change near 1 % may come out undecided.",
         "",
     ]
     out += [f"{i + 1}. {p}" for i, p in enumerate(predictions())]

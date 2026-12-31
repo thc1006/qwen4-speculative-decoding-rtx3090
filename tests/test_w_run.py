@@ -86,7 +86,7 @@ class TheSchedule(unittest.TestCase):
 
 class ThePrompts(unittest.TestCase):
     def test_the_file_is_the_one_bench_w_prompts_writes(self):
-        self.assertEqual(w_prompts.check(), 0)
+        self.assertEqual(w_prompts.main(["check"]), 0)
         lines = (ROOT / W.PROMPTS).read_bytes().split(b"\n")
         self.assertEqual(len([x for x in lines if x]), W.N_PROMPTS)
 
@@ -117,7 +117,19 @@ class TheWatcher(unittest.TestCase):
                 self.assertEqual("clock" in c.broken, broken, c.broken)
 
     def test_its_stop_file_is_phase_ws(self):
-        self.assertEqual(w_watch.Checker.STOP_FILE, "/var/tmp/qwen4w-stop")
+        class Sampled(Exception):
+            pass
+        seen = []
+
+        def one_sample(card, cgroup, pids, started, slow, stop):
+            seen.append(stop)
+            raise Sampled
+
+        out = scratch(self)
+        with mock.patch.object(w_watch.t_watch, "Card", lambda: None), \
+                mock.patch.object(w_watch.t_watch, "one_sample", one_sample), self.assertRaises(Sampled):
+            w_watch.main([str(out), "--cgroup", "/cg", "--core", "1200", "--mem", "5001"])
+        self.assertEqual(seen, [Path("/var/tmp/qwen4w-stop")])
 
 
 class TheUnits(unittest.TestCase):

@@ -103,12 +103,22 @@ class TheSwitch(unittest.TestCase):
         self.assertEqual((m.W_RUN, m.PROMPT_FILE_REL), (False, m.H_PROMPT_FILE))
 
 
+class TheLoadPilot(unittest.TestCase):
+    def test_no_prompt_of_the_run_reaches_it(self):
+        k = WKit()
+        shutil.copy(ROOT / W.PROMPTS, k.repo / "bench" / "prompts" / "h_prompts.jsonl")
+        m = TS.loaded(self, k, BENCH_LOAD_PILOT="on", BENCH_PROMPT_FILE_SHA=W.PROMPTS_SHA)
+        self.assertIn(f"BENCH_W_RUN=on: a load pilot reads Phase H's file: no prompt of {W.PROMPTS} reaches a server "
+                      "before the run", m.w_problems(ARMS))
+
+
 class TheMaterial(unittest.TestCase):
     def test_the_run_reads_phase_ws_record_and_prompts(self):
         m = module()
         self.assertEqual((m.H_RECORD_REL, m.H_RECORD_SHA), (W.BUILD_RECORD, kit().wrec_sha))
         self.assertEqual(m.PROMPT_FILE_REL, W.PROMPTS)
         self.assertEqual(len(m.PROMPTS), W.N_PROMPTS)
+        self.assertEqual(m.prompt_set_sha256(), WR.prompt_set_sha(ROOT / W.PROMPTS, W.PROMPTS_SHA))
 
     def test_another_record_or_prompt_file_is_refused(self):
         k = kit()
@@ -124,6 +134,22 @@ class TheRefusals(unittest.TestCase):
         self.assertEqual(len(ARMS), 7)
         self.assertEqual(m.arm_problems(ARMS), [])
         self.assertEqual(m.p_problems(ARMS), [])
+
+    def test_phase_ps_refusals_include_this_phases(self):
+        self.assertIn("BENCH_W_RUN=on: spec-mtpe-n2-u4897f07-mtp1207-c2 is not one of Phase W's 7 arms",
+                      module().p_problems(["spec-mtpe-n2-u4897f07-mtp1207-c2"]))
+
+    def test_the_gate_and_the_pilot_without_further_prompts_are_taken(self):
+        m = module()
+        self.assertEqual([x for x in m.h_problems(ARMS) if "the crash gate must be" in x], [])
+        m = TS.loaded(self, kit(), BENCH_LOAD_PILOT="on", BENCH_PROMPT_FILE_SHA=kit().h_sha)
+        self.assertEqual([x for x in m.p_problems(ARMS) if "BENCH_P_PILOT_LONG's prompts too" in x], [])
+
+    def test_every_stop_of_a_server_allows_the_desktop_to_move(self):
+        m, got = module(), []
+        with mock.patch.object(m, "stop_server", lambda proc, **kw: got.append(kw) or {}):
+            m._g_stop(None, 100)
+        self.assertEqual(got, [{"headroom_mib": T.TEARDOWN_HEADROOM_MIB, "baseline_mib": 100}])
 
     def test_other_arms_are_refused(self):
         m = module()
