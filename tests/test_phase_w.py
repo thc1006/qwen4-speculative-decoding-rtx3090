@@ -257,5 +257,11 @@ class ABlock(unittest.TestCase):
                                  {None if WR.thinks(arm) else False})
 
 
+class ThePhaseIsPending(unittest.TestCase):
+    def test_w_is_pending_until_its_report(self):
+        import disclosures as DS
+        self.assertEqual("W" in DS.PENDING, "W" not in DS.RUN_OF)
+
+
 if __name__ == "__main__":
     unittest.main()

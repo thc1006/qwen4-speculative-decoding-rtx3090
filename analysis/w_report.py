@@ -395,17 +395,17 @@ def estimates(tab: dict, order: list[str], kn_holds: bool | None) -> list[dict]:
 
 
 def rates(tab: dict, order: list[str]) -> dict:
-    """{(clock, arm): (the geometric mean over prompts of each prompt's mean rate over rounds, prompts)}."""
+    """{(clock, arm): (the geometric mean over prompts of each prompt's mean rate over rounds, prompts)}, over the
+    prompts every arm has at that clock pair, so that the arms' rates there are comparable."""
     out = {}
     for clock in W.CLOCKS:
+        per = {arm: {tag: [D.rate(tab[(clock, arm, tag, r)]) for r in range(1, W.ROUNDS + 1)
+                           if (clock, arm, tag, r) in tab] for tag in order} for arm in W.ARMS}
+        common = [tag for tag in order if all(per[arm][tag] for arm in W.ARMS)]
         for arm in W.ARMS:
-            per = []
-            for tag in order:
-                v = [D.rate(tab[(clock, arm, tag, r)]) for r in range(1, W.ROUNDS + 1) if (clock, arm, tag, r) in tab]
-                if v:
-                    per.append(statistics.fmean(v))
-            if per:
-                out[(clock, arm)] = (1000 * math.exp(statistics.fmean(per)), len(per))
+            if common:
+                means = [statistics.fmean(per[arm][tag]) for tag in common]
+                out[(clock, arm)] = (1000 * math.exp(statistics.fmean(means)), len(common))
     return out
 
 
@@ -459,7 +459,8 @@ def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> li
         out.append(f"| {W.clock_name(e['clock'])} | {'on' if e['think'] else 'off'} | {e['depth']} | {pct(e['m'])} | "
                    f"{pct(e['lo'])} to {pct(e['hi'])} | {len(e['docs'])} | {e['verdict']} |")
     got = rates(tab, order)
-    out += ["", "## Rates", "", "Geometric mean over prompts of the server's decode rate, tok/s.", "",
+    out += ["", "## Rates", "", "Geometric mean of the server's decode rate, tok/s, over the prompts every arm has at "
+            "that pair.", "",
             "| arm | " + " | ".join(W.clock_name(c) for c in W.CLOCKS) + " |", "|---" * (len(W.CLOCKS) + 1) + "|"]
     for arm in W.ARMS:
         name = f"depth {depth_of(arm)}, thinking {'on' if thinks(arm) else 'off'}"

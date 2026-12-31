@@ -10,7 +10,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
@@ -352,6 +351,19 @@ class TheKnownNegative(unittest.TestCase):
         self.assertEqual(WR.known_negative(tab, order)["judged"], 1)
         tab.popitem()
         self.assertEqual(WR.known_negative(tab, order)["judged"], 0)
+
+
+class TheRates(unittest.TestCase):
+    def test_every_arm_of_a_pair_is_averaged_over_the_same_prompts(self):
+        def row(ms):
+            return {"predicted_n": 100, "predicted_ms": ms}
+        order = ["a", "b"]
+        tab = {(W.REF, arm, "a", 1): row(1000.0) for arm in W.ARMS}
+        tab.update({(W.REF, arm, "b", 1): row(100.0) for arm in W.ARMS if arm != W.arm(3)})
+        got = WR.rates(tab, order)
+        for arm in W.ARMS:
+            self.assertEqual(got[(W.REF, arm)][1], 1)
+            self.assertAlmostEqual(got[(W.REF, arm)][0], 100.0)
 
 
 class TheValues(unittest.TestCase):

@@ -127,13 +127,14 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
                          ["Host and build (host A)", app.split("\n")[0][3:]])
         # the appendix follows Phase P's results, edits nothing above it, and only the sections of Phases Q, R,
-        # S and T follow it
+        # S, T and W follow it
         self.assertEqual(text.count("\n\n" + app + "\n\n## Phase Q: "), 1)
         self.assertEqual(re.findall(r"^## .*$", text[text.index(app) + len(app):], re.M),
                          ["## Phase Q: MTP at the file's default sampling, on Phase N's build",
                           "## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's build",
                           "## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build",
-                         "## Phase T: Phase S's single-request conditions on a second host"])
+                         "## Phase T: Phase S's single-request conditions on a second host",
+                          "## Phase W: draft depth across the card's clocks (registered before the run)"])
         self.assertLess(text.index("\n### Phase P results, "), text.index(app))
 
     def test_the_errata_figures_are_their_second_routes(self):

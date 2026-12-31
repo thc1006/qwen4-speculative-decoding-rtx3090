@@ -665,7 +665,7 @@ class TheCachedTeardown(unittest.TestCase):
                   and makes_cached(ast.parse(p.read_text(encoding="utf-8")))]
         self.assertEqual(makers, ["test_k_report", "test_phase_h", "test_phase_i", "test_phase_j", "test_phase_m",
                                   "test_phase_n", "test_phase_p", "test_phase_q", "test_phase_r",
-                                  "test_phase_s", "test_phase_t", "test_r_control", "test_r_report",
+                                  "test_phase_s", "test_phase_t", "test_phase_w", "test_r_control", "test_r_report",
                                   "test_s_control", "test_s_report", "test_t_control"])
 
     def test_a_module_that_does_not_is_named(self):

@@ -220,7 +220,7 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   memory was fastest.**
   Copied into process memory (`--load-mode none`, about 12 GiB), tg128 ran at
   134.13 tok/s against 118.19 with llama.cpp's default on-demand reads, and its
-  six runs stayed within 0.4 %. Read through the file mapping, prompt
+  six runs stayed within 0.5 %. Read through the file mapping, prompt
   processing varied by up to 30 % from run to run. On a host with more free
   memory the tg128 gap may shrink; that was not measured. [L2](phases/l2.md#l2-where-the-n-gram-table-is-read-from)
 - **In the llama-server phases up to F, all run with the card overclocked, 18
