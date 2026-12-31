@@ -216,7 +216,8 @@ M, I and Q are lower ([estimator](methods.md#how-the-measurements-are-made)).
   #33682 gave q8_0 the decode kernel f16 already used; 4897f0762, the build of
   Phases N, P, Q, R, S and T, contains it, and the two cache types were not
   compared on it. [B](phases/b.md#b-decode-by-context-depth-and-kv-cache-type)
-- **On this 31 GiB host, copying the n-gram table into memory was fastest.**
+- **On the first host, with 31 GiB of memory, copying the n-gram table into
+  memory was fastest.**
   Copied into process memory (`--load-mode none`, about 12 GiB), tg128 ran at
   134.13 tok/s against 118.19 with llama.cpp's default on-demand reads, and its
   six runs stayed within 0.4 %. Read through the file mapping, prompt

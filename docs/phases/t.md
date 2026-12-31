@@ -32,11 +32,14 @@ accepted token counts that Phase S's judged run recorded, so the two hosts'
 rates are over the same responses. Tokens a second, arm by arm, were 0.979 to
 0.995 of Phase S's (125.7 against 126.6 without speculation with thinking on,
 183.7 against 186.2 at depth 2). The hosts differ in processor,
-virtualisation, operating system, driver, kernel, compiler, power limit and
-card, and no part of the difference is put down to any one of these.
+virtualisation, operating system, driver, kernel, compiler and card, and the
+runs in power limit, CPU pinning and memory cap; no part of the difference is
+put down to any one of these.
 
 All 3,200 requests counted and none crashed. A first load pilot was refused
-because less than 24 GiB of memory was available; the next passed, and the run
+because less than 24 GiB of memory was available. The operator then closed 113
+crash dialogs and deleted 93 crash reports that a job of the operator's for
+another project had left on the host; the next pilot passed, and the run
 started from it.
 
 The driver sampled the host every second. A process not of the run used 10 %

@@ -154,6 +154,15 @@ class TheRecordRefusals(unittest.TestCase):
         self.refused("HOST_NOTES.txt", lambda t: t.replace("`snap refresh --hold=11h`", "`snap refresh`"),
                      "the snap hold")
 
+    def test_dialogs_not_ended(self):
+        self.refused("HOST_NOTES.txt",
+                     lambda t: t.replace("ended those dialogs with SIGTERM", "left those dialogs open"),
+                     "the clean-up between the load pilots")
+
+    def test_a_second_load_pilot_that_did_not_pass(self):
+        self.refused("HOST_NOTES.txt", lambda t: t.replace("passed preflight", "was refused at preflight"),
+                     "the clean-up between the load pilots")
+
     def test_another_offset(self):
         self.refused("env.txt", lambda t: t.replace('"graphics_clock_offset": 0', '"graphics_clock_offset": 100'),
                      "the card's limit or offsets")

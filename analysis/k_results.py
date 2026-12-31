@@ -839,6 +839,9 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
     t_off = {r["arm"] for _, _, r in DS.run_records(DS.RUN_OF["T"]) if r["think"] is False}
     need(all(any("/4897f076/" in a for a in r["argv"]) for _, _, r in DS.run_records(DS.RUN_OF["T"])),
          "Phase T's build")
+    need(not any(r.get("crashed") or r.get("left_for_retry") or r.get("unanswered") or "-ub" in r["argv"]
+                 or "--ubatch-size" in r["argv"] for _, _, r in DS.run_records(DS.RUN_OF["T"])),
+         "a crash or an `-ub` in Phase T")
     by = DS.server_builds()
     need(by["N"] == by["P"] == by["R"] == by["S"] == {"4897f0762"}
          and all(by[ph] <= {"base", "pr33778"} for ph in DS.PHASES)
@@ -911,7 +914,8 @@ def texts(run: Path, rep: str | None = None) -> dict[str, str]:
         "four requests in flight, and ran no arm with the offsets.",
         f"Phase T, on Phase S's prompts on a second host, with both offsets 0 and the default `-ub`, had no crash in "
         f"{tn:,} requests and ran no arm with the offsets.",
-        "On that build, which prompts were processed in part as 150 to 340 tokens at once was not counted.")
+        "On upstream 4897f0762, which prompts were processed in part as 150 to 340 tokens at once was not "
+        "counted.")
     out["docs/limitations.md, not covered: clocks"] = para(
         f"Two RTX 3090 cards, each in its own host: the first, overclocked as [the findings](docs/findings.md) describe "
         f"in every phase it ran but {on_host}; the second, at stock clocks, in Phase T alone.",

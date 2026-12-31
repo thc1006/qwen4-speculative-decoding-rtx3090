@@ -175,6 +175,11 @@ def facts() -> dict:
     f["closed_after"] = _seconds(closed) - _seconds(clock(f["env_date"]))
     notes = " ".join((RUN / "HOST_NOTES.txt").read_text(encoding="utf-8").split())
     need("`snap refresh --hold=11h`" in notes, "the snap hold")
+    f["cleared"] = one(r"had left (\d+) crash reports in /var/crash \(written [^)]*\) and (\d+) apport-gtk crash dialogs",
+                       notes).groups()
+    need("At 21:48 the operator ended those dialogs with SIGTERM and deleted those reports, touching only the account's "
+         "own processes and files." in notes and "the second load pilot, started at 21:49, passed preflight" in notes,
+         "the clean-up between the load pilots")
 
     row = [x for x in DS.order_record()["rows"] if x["phase"] == "T"]
     need(len(row) == 1 and row[0]["run"] == RUN.name and row[0]["merged"][1] < row[0]["start"],
@@ -222,8 +227,10 @@ def texts() -> dict[str, str]:
             "(`analysis/t_report.py`), as first printed. `analysis/t_results.py` prints this section."),
         para(
             "**Before the run.** A first load pilot was refused at preflight, less than 24 GiB of memory being",
-            "available, and wrote no directory; `unit.log` holds what it read. The next one passed. A snap refresh",
-            "that fell due during the run was held for 11 hours, with root (`HOST_NOTES.txt`)."),
+            "available, and wrote no directory; `unit.log` holds what it read. The operator then closed",
+            f"{f['cleared'][1]} crash dialogs and deleted {f['cleared'][0]} crash reports that a job of the",
+            "operator's for another project had left on the host, and the next pilot passed. A snap refresh",
+            "that fell due during the run was held for 11 hours, with root (`HOST_NOTES.txt` records both)."),
         para(
             f"**Requests and crashes.** {f['requests']:,} of {f['requests']:,} requests counted, no arm-run was run",
             "again, no server crashed and the kernel log holds no Xid line. The known negative held: 0 of",
@@ -276,11 +283,14 @@ def texts() -> dict[str, str]:
             "counts that Phase S's judged run recorded, so the two hosts' rates are over the same responses. Tokens",
             f"a second, arm by arm, were {f['over'][0]} to {f['over'][1]} of Phase S's ({base[0]} against {base[1]}",
             f"without speculation with thinking on, {two[0]} against {two[1]} at depth 2). The hosts differ in",
-            "processor, virtualisation, operating system, driver, kernel, compiler, power limit and card, and no",
-            "part of the difference is put down to any one of these."),
+            "processor, virtualisation, operating system, driver, kernel, compiler and card, and the runs in power",
+            "limit, CPU pinning and memory cap; no part of the difference is put down to any one of these."),
         para(
             f"All {f['requests']:,} requests counted and none crashed. A first load pilot was refused because less",
-            "than 24 GiB of memory was available; the next passed, and the run started from it."),
+            "than 24 GiB of memory was available. The operator then closed",
+            f"{f['cleared'][1]} crash dialogs and deleted {f['cleared'][0]} crash reports that a job of the",
+            "operator's for another project had left on the host; the next pilot passed, and the run started",
+            "from it."),
         para(
             "The driver sampled the host every second. A process not of the run used 10 % or more of the card's",
             f"shader, encoder or decoder time in {f['other'][0]} of {f['samples']:,} samples,",

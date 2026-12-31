@@ -339,6 +339,21 @@ class TheRefusals(unittest.TestCase):
                 QR.texts(RUN)
         self.assertIn("Phase T's slowdown flags are not as the text says", str(e.exception))
 
+    def test_a_power_brake_or_a_hardware_slowdown_on_the_second_host_is_refused(self):
+        QR.texts(RUN)  # the heat over the runs, cached, is read from the tree's results
+        t = QR.DS.RUN_OF["T"]
+        for name, bit in (("a power brake", 0x80), ("a hardware slowdown", 0x8)):
+            with self.subTest(flag=name), tempfile.TemporaryDirectory() as d:
+                res = Path(d)
+                (res / t).mkdir()
+                first, rest = (ROOT / "results" / t / "watch.jsonl").read_text(encoding="utf-8").split("\n", 1)
+                sample = json.loads(first)
+                sample["gpu"]["reasons"] |= bit
+                (res / t / "watch.jsonl").write_text(json.dumps(sample) + "\n" + rest, encoding="utf-8")
+                with mock.patch.object(QR.DS, "RES", res), self.assertRaises(SystemExit) as e:
+                    QR.texts(RUN)
+                self.assertIn("a power brake or a hardware slowdown in Phase T", str(e.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

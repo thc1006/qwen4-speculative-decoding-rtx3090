@@ -28,7 +28,7 @@
   arm-run's last answered request and its Xid, in Phases A to F (A 5, A2 4, D1
   5, D2 3, D3 4, E 2 and F 12). Which temperature raised either flag was not
   recorded (unregistered). On the second host, in Phase T, the software flag
-  stood in 17 of 13,415 samples and the hardware flag in none.
+  stood in 17 of 13,415 samples and the hardware flag in none (unregistered).
 - Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
   which holds #33778 and #33702, in Phases N, P, Q, R, S and T. One

@@ -103,19 +103,19 @@ rebuild that does not reproduce them is refused. The model files: the weights
 (built by `bench/fetch_mtp1207.py`), for Phase N Qwen3.6's file (checked by
 the sha256 Phase N's section gives) and for D1's draft-model setting its
 drafter (`bench/fetch_drafter.sh`). The prompt inputs: for Phases H, I, M, K,
-N, P, Q, R, S and T the three sources of Phase H's prompts
-(`bench/h_prompts.py fetch`), and for Phases G and J the books unpacked as
-above and the packages `bench/g_prompts.py check` imports (numpy, PyYAML and
-jinja2). Tools and host: `fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time`
-(B, L2 and L3), a directory `~/dev/qwen3.6-speculative-decoding-rtx3090/` for
-the lock file of L1 to L3, A and B, an RTX 3090 with the NVIDIA driver, at
-420 W with +100 MHz graphics and +800 MT/s memory offsets when a driver starts
-(the driver zeroes them itself for G, H, M, I, J, K, N, P, Q, R and S; those
-of L1 to L3 check the power limit and not the offsets), passwordless `sudo`,
-an X server on display :0 for `nvidia-settings`, and a settings file in the
-operator's home directory (`bench/run_a.sh` lines 138 and 139 and the same
-check in `bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`). Phase
-T runs on a second host, prepared as [its harness](../bench/T_HARNESS.md)
-describes. The drivers' checks, in `bench/run_*.sh`, name the rest. The
-verdict line of the last full mutation run, with its commit and date, is kept
-in [`tests/MUTATION_RUN.txt`](../tests/MUTATION_RUN.txt).
+N, P, Q, R and S the three sources of Phase H's prompts (`bench/h_prompts.py
+fetch`), and for Phases G and J the books unpacked as above and the packages
+`bench/g_prompts.py check` imports (numpy, PyYAML and jinja2). Tools and host:
+`fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time` (B, L2 and L3), a
+directory `~/dev/qwen3.6-speculative-decoding-rtx3090/` for the lock file of
+L1 to L3, A and B, an RTX 3090 with the NVIDIA driver, at 420 W with +100 MHz
+graphics and +800 MT/s memory offsets when a driver starts (the driver zeroes
+them itself for G, H, M, I, J, K, N, P, Q, R and S; those of L1 to L3 check
+the power limit and not the offsets), passwordless `sudo`, an X server on
+display :0 for `nvidia-settings`, and a settings file in the operator's home
+directory (`bench/run_a.sh` lines 138 and 139 and the same check in
+`bench/run_b.sh`, `bench/run_d.sh` and `bench/run_replay.sh`). Phase T runs on
+a second host, prepared as [its harness](../bench/T_HARNESS.md) describes. The
+drivers' checks, in `bench/run_*.sh`, name the rest. The verdict line of the
+last full mutation run, with its commit and date, is kept in
+[`tests/MUTATION_RUN.txt`](../tests/MUTATION_RUN.txt).

@@ -766,6 +766,20 @@ class TheTextsRefuse(unittest.TestCase):
     def test_the_unchanged_report_is_printed(self):
         self.assertEqual(KRS.texts(RUN, report()), KRS.texts(RUN))
 
+    def test_a_crash_or_a_ub_in_phase_t(self):
+        real = KRS.DS.run_records
+        for name, change in (("a crash", lambda r: dict(r, crashed=True)),
+                             ("an -ub", lambda r: dict(r, argv=[*r["argv"], "-ub", "128"]))):
+            def doctored(run, change=change):
+                got = real(run)
+                if run != KRS.DS.RUN_OF["T"]:
+                    return got
+                return [(got[0][0], got[0][1], change(got[0][2])), *got[1:]]
+            with self.subTest(changed=name):
+                with mock.patch.object(KRS.DS, "run_records", doctored), self.assertRaises(SystemExit) as e:
+                    KRS.texts(RUN)
+                self.assertIn("a crash or an `-ub` in Phase T", str(e.exception))
+
     def test_a_run_without_verdicts(self):
         self.refused([("\n\nRead by `analysis/k_report.py`.", "\n\nNo verdicts: x.\n\nRead by `analysis/k_report.py`.")],
                      "the report gives no verdicts, or notes something about the run")

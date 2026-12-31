@@ -9826,8 +9826,10 @@ printed. `analysis/t_results.py` prints this section.
 
 **Before the run.** A first load pilot was refused at preflight, less than 24
 GiB of memory being available, and wrote no directory; `unit.log` holds what
-it read. The next one passed. A snap refresh that fell due during the run was
-held for 11 hours, with root (`HOST_NOTES.txt`).
+it read. The operator then closed 113 crash dialogs and deleted 93 crash
+reports that a job of the operator's for another project had left on the host,
+and the next pilot passed. A snap refresh that fell due during the run was
+held for 11 hours, with root (`HOST_NOTES.txt` records both).
 
 **Requests and crashes.** 3,200 of 3,200 requests counted, no arm-run was run
 again, no server crashed and the kernel log holds no Xid line. The known

@@ -420,7 +420,8 @@ def page(f: dict) -> str:
              f"shown, and depth 3's estimate was higher, {s3} against {s2} times no speculation. With two and four",
              "requests in flight the new prompts did not decide the depth, and the setting stays.",
              "[S](docs/phases/s.md)"),
-        para(*f["t"]["readme"], "[T](docs/phases/t.md)"),
+        para("Phase T repeated only the conditions with one request at a time.", *f["t"]["readme"],
+             "[T](docs/phases/t.md)"),
         "### Power limit",
         para(f"At 350 W, depth 2 kept {p350[0]:.3f} of its rate at 420 W and used {shown(p350[3])} of the energy per",
              f"token; at 220 W, {shown(p220[0])} and {shown(p220[3])}. At every limit it was faster than no",
@@ -448,7 +449,9 @@ def page(f: dict) -> str:
             ("Other work ran on the first host beside some phases, including a shell loop from another project during",
              "Phases L1 to D3; the",
              "[appendix](PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases) and the",
-             "phases' errata say what."),
+             "phases' errata say what. On the second host, in Phase T, a process not of the run used 10 % or",
+             f"more of the card's shader, encoder or decoder time in {f['t']['other'][0]} of "
+             f"{f['t']['samples']:,} samples."),
             ("Each phase's comparisons ran in one session. Phase A was repeated whole a day later and agreed within",
              "0.001. Phase P ran one of Phase N's comparisons again, and Phase R three of Phase P's; they agreed",
              "within 0.007 and 0.003. Phase T ran Phase S's ten comparisons with one request at a time again on the",
@@ -499,6 +502,7 @@ def page(f: dict) -> str:
         para("The llama.cpp issues and pull requests that bear on these results, with the state of each on",
              f"{DS.AS_OF}, are in [the table](docs/upstream.md)."),
         "## Host, build and weights",
+        "The GPU and Host rows describe the first host.",
         "\n".join([
             "| part | detail |",
             "|---|---|",

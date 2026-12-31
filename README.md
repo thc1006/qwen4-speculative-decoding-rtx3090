@@ -114,12 +114,12 @@ against 1.51 times no speculation. With two and four requests in flight the
 new prompts did not decide the depth, and the setting stays.
 [S](docs/phases/s.md)
 
-On a second host (bare metal, its RTX 3090 at 350 W), the same rule on the
-same prompts also gave depth 2 with thinking on, and depth 2 was shown not
-more than 2 % slower than depth 3. On a second host (bare metal, its RTX 3090
-at 350 W), the same rule on the same prompts also gave depth 2 with thinking
-off; whether depth 2 is within 2 % of depth 3 was not shown there.
-[T](docs/phases/t.md)
+Phase T repeated only the conditions with one request at a time. On a second
+host (bare metal, its RTX 3090 at 350 W), the same rule on the same prompts
+also gave depth 2 with thinking on, and depth 2 was shown not more than 2 %
+slower than depth 3. On a second host (bare metal, its RTX 3090 at 350 W), the
+same rule on the same prompts also gave depth 2 with thinking off; whether
+depth 2 is within 2 % of depth 3 was not shown there. [T](docs/phases/t.md)
 
 ### Power limit
 
@@ -195,7 +195,9 @@ Which of the two offsets matters is not known. [The crashes](docs/crashes.md).
 - Other work ran on the first host beside some phases, including a shell loop
   from another project during Phases L1 to D3; the
   [appendix](PREREGISTRATION.md#appendix-2026-12-22-builds-files-and-clock-states-across-phases)
-  and the phases' errata say what.
+  and the phases' errata say what. On the second host, in Phase T, a process
+  not of the run used 10 % or more of the card's shader, encoder or decoder
+  time in 233 of 13,415 samples.
 - Each phase's comparisons ran in one session. Phase A was repeated whole a
   day later and agreed within 0.001. Phase P ran one of Phase N's comparisons
   again, and Phase R three of Phase P's; they agreed within 0.007 and 0.003.
@@ -294,6 +296,8 @@ The llama.cpp issues and pull requests that bear on these results, with the
 state of each on 2026-12-26, are in [the table](docs/upstream.md).
 
 ## Host, build and weights
+
+The GPU and Host rows describe the first host.
 
 | part | detail |
 |---|---|

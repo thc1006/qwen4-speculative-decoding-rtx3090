@@ -1164,6 +1164,20 @@ class TheTextsRefuse(unittest.TestCase):
             DS.texts()
         self.assertIn("Phase T's prompts are not Phase S's", str(e.exception))
 
+    def test_phase_t_reused_no_prompt(self):
+        real = DS.run_records
+
+        def doctored(run):
+            got = real(run)
+            if run != DS.RUN_OF["T"]:
+                return got
+            arm, block, record = got[0]
+            row = dict(record["rows"][0], timings=dict(record["rows"][0].get("timings") or {}, cache_n=5))
+            return [(arm, block, dict(record, rows=[row, *record["rows"][1:]])), *got[1:]]
+        with mock.patch.object(DS, "run_records", doctored), self.assertRaises(SystemExit) as e:
+            DS.texts()
+        self.assertIn("a request of Phase T reused a cached prompt", str(e.exception))
+
     def test_another_run_graded(self):
         self.refused("graded_runs", ["n1", "p1", "q1"], "the runs graded")
 

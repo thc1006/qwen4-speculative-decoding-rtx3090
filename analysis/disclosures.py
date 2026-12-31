@@ -1940,7 +1940,7 @@ def recompute_texts() -> dict[str, str]:
              "The model files: the weights (`fetch_quant.sh`), for Phases M, I, J, K, N, P, Q, R, S and T the new file (built by "
              "`bench/fetch_mtp1207.py`), for Phase N Qwen3.6's file (checked by the sha256 Phase N's section gives) and "
              "for D1's draft-model setting its drafter (`bench/fetch_drafter.sh`).",
-             "The prompt inputs: for Phases H, I, M, K, N, P, Q, R, S and T the three sources of Phase H's prompts "
+             "The prompt inputs: for Phases H, I, M, K, N, P, Q, R and S the three sources of Phase H's prompts "
              "(`bench/h_prompts.py fetch`), and for Phases G and J the books unpacked as above and the packages "
              "`bench/g_prompts.py check` imports (numpy, PyYAML and jinja2).",
              "Tools and host: `fincore` (L2), `stress-ng` (L3), GNU `/usr/bin/time` (B, L2 and L3), a directory "
@@ -2579,6 +2579,8 @@ def texts() -> dict[str, str]:
     (l1, (b1, a1, be1, pr1)), (l2, (b2, a2, be2, pr2)) = sorted(e2e.items())
     need(a1 > b1 and a2 > b2 and be1 > 512 and be2 > 512, "Phase J's new file at depth 2 is not slower end to end")
     srv = server()
+    need(not any((x.get("timings") or {}).get("cache_n") for _, _, r in run_records(T_RUN) for x in r["rows"]),
+         "a request of Phase T reused a cached prompt")
     out["docs/limitations.md, not covered: the prompt cache"] = para(
         "Requests that share a prompt prefix. Every server ran with the prompt cache off (`--no-cache-prompt`) and "
         "no request reused a cached prompt, so every request processed its whole prompt.",

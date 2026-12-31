@@ -6,7 +6,7 @@ Diagnostic, not a registered phase. The tool and how to read it are in
 `analysis/diag/replay_report_blocking_20261207.md`, from the runs in
 `results/diag/`. The runs of 2026-12-07 used main at c077d7f, the
 `baseline` server of Phases A to F (no speculation), the clock offsets as in
-every phase, and no locked clock; the session of 2026-12-08 has its own
+every phase up to F, and no locked clock; the session of 2026-12-08 has its own
 section below.
 
 ## What was run

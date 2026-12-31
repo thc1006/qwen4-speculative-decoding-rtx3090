@@ -566,8 +566,9 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
               (DS.RES / DS.RUN_OF["T"] / "watch.jsonl").read_text(encoding="utf-8").splitlines()]
     t_sw, t_hw = (sum(bool(b & m) for b in t_bits) for m in (0x20, 0x40))
     need(t_sw > 0 and t_hw == 0, "Phase T's slowdown flags are not as the text says")
+    need(not any(b & 0x88 for b in t_bits), "a power brake or a hardware slowdown in Phase T")
     now += (f" On the second host, in Phase T, the software flag stood in {t_sw} of {len(t_bits):,} samples and the "
-            "hardware flag in none.")
+            "hardware flag in none (unregistered).")
     out["docs/limitations.md, not covered: memory temperature"] = para(
         "The card's memory temperature. Every reading of it that the llama-server runs tried failed",
         f"(`OSError: [Errno 22]`), in all {nruns} of them, so how hot the GDDR6X ran is not known. Phase T's driver,",
