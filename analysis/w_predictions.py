@@ -57,20 +57,20 @@ def clock_text(clock: tuple[int, int]) -> str:
 @lru_cache(maxsize=None)
 def schedule(seed: int = SEED) -> tuple[dict, ...]:
     """Every block in the order it runs: round 1 to ROUNDS, the four clock pairs in each. A round's order of the
-    pairs is a row of the 4 x 4 Williams square, the rows shuffled. A block's order of the seven arms is a row of
-    the two 7 x 7 Williams squares (14 rows), shuffled, the first two of them used again for the 15th and 16th."""
+    pairs is a row of the 4 x 4 Williams square, the rows shuffled. The four blocks of a round run the seven arms in
+    one order, so that what an arm's place in a block does to its rate is the same at every clock pair and cancels
+    in the comparisons. The order is a row of the first 7 x 7 Williams square (a Latin square), its rows shuffled,
+    one row a round: no arm holds the same place in two rounds."""
     rng = random.Random(seed)
     clock_rows = GP.williams(len(CLOCKS))
     rng.shuffle(clock_rows)
-    arm_rows = GP.williams(len(ARMS))
+    arm_rows = GP.williams(len(ARMS))[:len(ARMS)]
     rng.shuffle(arm_rows)
-    blocks = ROUNDS * len(CLOCKS)
-    arm_rows = (arm_rows + arm_rows)[:blocks]
     out = []
     for r in range(ROUNDS):
         for k, i in enumerate(clock_rows[r]):
             out.append({"round": r + 1, "block": k + 1, "clock": CLOCKS[i],
-                        "arms": tuple(ARMS[j] for j in arm_rows[len(out)])})
+                        "arms": tuple(ARMS[j] for j in arm_rows[r])})
     return tuple(out)
 
 
@@ -97,13 +97,13 @@ RETRIES = 2                                           # further attempts of an a
 
 
 def verdict(lo: float, hi: float) -> str:
-    """From the interval of the change on the log scale."""
-    band = math.log(1 + BAND)
-    if -band < lo and hi < band:
+    """From the interval of the change on the log scale, against a change of 1 % up and of 1 % down."""
+    down, up = math.log(1 - BAND), math.log(1 + BAND)
+    if down < lo and hi < up:
         return "not clearly changed"
-    if lo > band:
+    if lo > up:
         return "changed, higher"
-    if hi < -band:
+    if hi < down:
         return "changed, lower"
     return "undecided"
 
@@ -163,7 +163,7 @@ def predictions() -> list[str]:
         f"{(p[0] - 1) * 100:+.1f} %); depth 1 is not clearly changed (about {(p[1] - 1) * 100:+.1f} %); depth 3 is "
         f"changed, higher (about {(p[3] - 1) * 100:+.1f} %).",
         f"At {clock_text(low)}, depth 4 against depth 2 with thinking on, and depth 3 against depth 2 with thinking "
-        f"off, each has an estimate above 1.",
+        f"off, each has an estimated change above 0 %.",
         "At both clock pairs with memory at 5001 MHz, thinking on, depth 3 and depth 4 against depth 2 each rise by "
         "no more than 1 % (the estimate).",
         "Each arm's response to each prompt has the same text in every round and at every clock pair.",
@@ -235,15 +235,20 @@ def section() -> str:
         "",
         f"**Schedule.** {ROUNDS} rounds. A round is one session of four blocks, one for each clock pair, in the order "
         "of a row of the 4 x 4 Williams square, the rows shuffled; each block runs the seven arms once each, in one "
-        "invocation of the runner, in the order of a row of the two 7 x 7 Williams squares, shuffled, two of the 14 "
-        f"rows used twice (seed {SEED}). `analysis/w_predictions_output.md` lists all 16 blocks.",
+        "invocation of the runner. The four blocks of a round run the arms in the same order, so that what an arm's "
+        "place in a block does to its rate is the same at every clock pair; the order is a row of a 7 x 7 Williams "
+        f"square, the rows shuffled, one row a round (seed {SEED}). `analysis/w_predictions_output.md` lists all "
+        "16 blocks.",
         "",
         "**A block** runs in a systemd unit of its own, filled in by `bench/w_units.py` from the schedule. Its root "
         "commands note and stop the daily package timers, remove the boot service's clock locks and set the block's; "
         "the driver runs as an ordinary account with `NoNewPrivileges`; whatever happens, the unit then removes the "
-        "locks, restarts the boot service and starts the timers again. The units of a session start one after the "
-        "other, so a stopped block ends the session. Before a session a root timer is set which, after 8 hours, removes "
-        "the locks and restarts the boot service whether or not a unit did.",
+        "locks, and after the session's last block, or a block that did not succeed, restarts the boot service and "
+        "starts the timers again. Before its checks a block waits, at most 5 minutes, for the load average to fall "
+        "below 1, and before it is marked complete the driver runs the report's checks of it: a block the report would "
+        "not count stops there. The units of a session start one after the other, so a stopped block ends the session. "
+        "Before the pilot and each session a root timer is set which, after 8 hours, removes the locks, restarts the "
+        "boot service and starts the timers whether or not a unit did; a driver does not start without it.",
         "",
         "**Interference.** Phase T's rules, with the block's core and memory clocks in place of the memory clock's "
         "(more than half of 300 or more samples under load at other clocks stops the block; more than 1 % of a "
@@ -264,11 +269,13 @@ def section() -> str:
         "",
         "**Blocks and sessions that do not pass.** A block does not pass when the driver stopped it, an interference "
         "rule broke, its manifest or a retry's differs from Phase T's judged run's anywhere but where this phase's "
-        "values go, its build, files or prompts are not the registered ones, its arms did not run in its order, its "
-        "kernel log holds an Xid or could not be read, it lacks its completion mark or the card's state after it, or "
-        "an arm has no counted arm-run. A round is read from its "
-        "first session, by time, whose four blocks pass; a round with none is run again as a whole session. Every "
-        "session and every pilot is published.",
+        "values go, its build, files or prompts are not the registered ones, a model file changed while it ran, its "
+        "arms did not run in its order, its kernel log holds an Xid or could not be read, it lacks its completion "
+        "mark or the card's state after it, its watcher's samples do not cover it from before its first server to "
+        "its end or never show a server's own use of the card, its record does not name a load pilot that passes its "
+        "control at its commit, or an arm has no counted arm-run. A round is read from its first session, by time, "
+        "whose four blocks pass; a round with none is run again as a whole session. The report is given every session "
+        "directory there is. Every session and every pilot is published.",
         "",
         "**Load pilot.** Before the run, at the reference pair, each of the seven arms once with the run's argv and "
         "request bodies, sent the first 2 prompts of Phase H's file. Its control is Phase T's for these arms: the "
@@ -288,6 +295,8 @@ def section() -> str:
         f"all four of its requests count, and needs y in {MIN_ROUNDS} of the {ROUNDS} rounds; a comparison with more "
         f"than {MAX_SHORT} prompts short of that is not judged.",
         "",
+        "No comparison is judged until all four rounds are read.",
+        "",
         "| interval | verdict |",
         "|---|---|",
         "| entirely within 1 % of no change | not clearly changed |",
@@ -295,12 +304,18 @@ def section() -> str:
         "| entirely below -1 % | changed, lower |",
         "| anything else | undecided |",
         "",
-        f"**Known negative.** An arm and prompt with at least {KN_MIN} of its {ROUNDS * len(CLOCKS)} requests counted "
-        "is judged, and differs when their texts are not all the same. More than 1 % of judged pairs differing: no "
-        "comparison is judged.",
+        f"**Known negative.** An arm and prompt with at least {KN_MIN} of its {ROUNDS * len(CLOCKS)} responses, "
+        "counted or not, is judged, and differs when their texts are not all the same. More than 1 % of judged pairs "
+        "differing: no comparison is judged.",
         "",
-        "**Also reported, with no verdict.** Each arm's rate at each pair, the fastest depth with thinking on at each "
-        "pair, and the card's power and temperature under load.",
+        "**Also reported, with no verdict.** Each arm's rate at each pair; each depth's rate against depth 2's at "
+        "each pair, with a 95 % interval; the depth with the highest rate at each pair, a point estimate that no test "
+        "stands behind; and the card's power and temperature under load.",
+        "",
+        "**What this does not control.** The known negative compares text, not time: a change of rate from something "
+        "other than the clocks would read as theirs, and the rounds, the shuffled order of the clock pairs and the "
+        "interference rules are what guard against it. On this card the 5001 MHz lock also puts it in another "
+        "performance state (P3, not P2), so a change at 5001 MHz is the whole lock's, not the memory clock's alone.",
         "",
         "**Predictions.** Guesses from Phase K's elasticities, measured on the study host; no verdict depends on "
         "them. With 4 rounds a change near 1 % may come out undecided.",
@@ -309,9 +324,13 @@ def section() -> str:
     out += [f"{i + 1}. {p}" for i, p in enumerate(predictions())]
     out += [
         "",
+        "**Scoring.** Each prediction on its own. The first three are scored only when every comparison they name is "
+        "judged. The fourth is wrong when the texts of any arm and prompt differ, and is not scored when none differs "
+        "but an arm and prompt lacks one of its responses.",
+        "",
         "**What the README says.** For this host and these prompts: which comparisons changed and by how much, which "
-        "did not clearly change and which stayed undecided, and the fastest depth at each pair. The README's "
-        "recommended setting is not changed by this phase.",
+        "did not clearly change and which stayed undecided, and the depth with the highest measured rate at each "
+        "pair, said to be a point estimate. The README's recommended setting is not changed by this phase.",
         "",
     ]
     return "\n".join(out)

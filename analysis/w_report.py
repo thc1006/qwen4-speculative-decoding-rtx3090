@@ -7,8 +7,11 @@
 A session directory holds one round's blocks, b00 to b15 by their place in analysis/w_predictions.py's schedule. A
 block's manifest must be Phase T's judged run's, field for field, with this phase's values where it differs; each
 arm-run is held to Phase S's checks of one (bench/t_control.py `as_study_host`); the watcher's rules must hold over
-watch.jsonl with the block's clocks and the load pilot's CPU median. A round is read from the first session, by its
-stamp, whose four blocks all pass; other sessions are listed and not read.
+watch.jsonl with the block's clocks and the load pilot's CPU median, its samples covering the block; and env.txt must
+name a load pilot that passes its control at its commit. A round is read from the first session, by its stamp, whose
+four blocks all pass; other sessions are listed and not read, and every session directory there is must be given.
+The driver runs `block_gate` over a block before it writes its completion mark, so that a block the report would not
+count ends its session there.
 """
 from __future__ import annotations
 
@@ -33,7 +36,9 @@ import n_report as NR  # noqa: E402
 import p_predictions as PP  # noqa: E402
 import p_report as PR  # noqa: E402
 import r_predictions as R  # noqa: E402
+import r_report as RR  # noqa: E402
 import s_control as SC  # noqa: E402
+import s_plan as SPL  # noqa: E402
 import s_report as SR  # noqa: E402
 import t_gate  # noqa: E402
 import t_report as TR  # noqa: E402
@@ -44,6 +49,9 @@ T_MANIFEST = ROOT / W.T_RUN / "sq1" / "manifest.json"
 FREE = tuple(TR.FREE) + ("schedule_seed",)
 SESSION_DIR = re.compile(r"w1_\d{8}_\d{6}")
 BLOCK_DIR = re.compile(r"b(\d\d)")
+CONTROL_LINE = re.compile(r"^positive control: pass (wload_\d{8}_\d{6}) pilot commit ([0-9a-f]{40}) run commit "
+                          r"([0-9a-f]{40})$", re.M)
+MEDIAN_LINE = re.compile(r"^other processes' cores, median of the pilot's windows: ([\d.]+)$", re.M)
 
 
 def thinks(arm: str) -> bool:
@@ -136,6 +144,8 @@ def manifest_problems(man, where: str, expected: dict) -> list[str]:
 
 # ------------------------------------------------------------------ one arm-run ----
 def armrun_problem(res, arm: str, man: dict, want: dict | None, mapped0, order: list[str], g: int) -> str | None:
+    if not isinstance(res.get("crashed"), list):
+        return "its crashes are not a list"
     one, why = TR.as_study_record(res)
     if why and not res.get("crashed"):
         return f"its server: {why}"
@@ -170,6 +180,7 @@ def read_attempts(bdir: Path, g: int, template: dict, build: dict, order: list[s
     problems, notes = [], []
     man = D.read_json(bdir / "run" / "manifest.json")
     problems += manifest_problems(man, "run", expected_manifest(template, build, order, list(x["arms"]), g))
+    problems += RR.failed_problems(bdir / "run")
     man = man if isinstance(man, dict) else {}
     mapped0 = None
     for arm in x["arms"]:
@@ -190,6 +201,7 @@ def read_attempts(bdir: Path, g: int, template: dict, build: dict, order: list[s
             if i:
                 rman = D.read_json(d / "manifest.json")
                 problems += manifest_problems(rman, d.name, expected_manifest(template, build, order, [arm], g))
+                problems += RR.failed_problems(d)
             res = D.read_json(d / f"{arm}__rep0.json")
             if not isinstance(res, dict):
                 why = "no record"
@@ -230,11 +242,21 @@ def executed_order(got: dict) -> list[str]:
     return sorted(first, key=first.get)
 
 
-def clock_and_power(path: Path, clock: tuple[int, int], median: float | None) -> tuple[list[str], dict]:
-    """The watcher's rules over a block's samples, and its samples under load."""
+def clock_and_power(path: Path, clock: tuple[int, int], median: float | None, start: float | None,
+                    end: float | None) -> tuple[list[str], dict]:
+    """The watcher's rules over a block's samples, their coverage of it from its first server to its end, and its
+    samples under load."""
     c = w_watch.check(path, median, clock)
     broken = [f"watch.jsonl breaks the {k} rule: {v}" for k, v in c.broken.items()]
-    loaded = [s["gpu"] for s in w_watch.t_watch.read_samples(path)[0]
+    samples, bad = w_watch.t_watch.read_samples(path)
+    if bad:
+        broken.append(f"{bad} lines of watch.jsonl are not samples")
+    if not c.own_use:
+        broken.append(f"watch.jsonl shows no sample in which NVML's per-process reading gives a run server "
+                      f"{TR.T.LOAD_UTIL} % or more")
+    if not samples or start is None or end is None or samples[0]["t"] > start or end - samples[-1]["t"] > TR.T.GAP_S:
+        broken.append("watch.jsonl does not cover the block from its start to its end")
+    loaded = [s["gpu"] for s in samples
               if s["gpu"]["util"] >= TR.T.LOAD_UTIL and any(p["ours"] for p in s["gpu"]["procs"])]
     if not loaded:
         broken.append("watch.jsonl has no sample under load")
@@ -263,17 +285,54 @@ def env_problems(env: str) -> list[str]:
     return out
 
 
+def block_env_problems(env: str, session: Path) -> list[str]:
+    """A block's env.txt beyond what a pilot's holds: the block's own line, the model files as it hashed them, and
+    the load pilot that let it go, with its commit, its history and its CPU median."""
+    import w_control                                # it imports this module
+    out = env_problems(env)
+    if not re.search(rf"^pilot: 0  run: w1  seed: {W.SEED}$", env, re.M):
+        out.append("env.txt does not record a block of this run (pilot: 0, run: w1, its seed)")
+    files, why = SC.got_or_why("Phase S's file", SPL.files)
+    if why:
+        out.append(why)
+    for _, path, sha, _ in files or []:
+        if not re.search(rf"^model file {re.escape(path)}: sha256 {sha}$", env, re.M):
+            out.append(f"env.txt does not record {path} hashed to its registered sha256")
+    m = CONTROL_LINE.search(env)
+    if not m:
+        return out + ["env.txt names no load pilot that passed"]
+    pilot = session.parent / "pilot" / m.group(1)
+    got = w_control.control(pilot)
+    if got["verdict"] != "pass":
+        return out + [f"the load pilot {m.group(1)} does not pass its control: {'; '.join(got['reasons'][:3])}"]
+    if got["commit"] != m.group(2):
+        out.append(f"the load pilot ran at {got['commit']}, not the commit env.txt gives")
+    git = re.search(r"^git: ([0-9a-f]{40}) ", env, re.M)
+    if not git or git.group(1) != m.group(3):
+        out.append("env.txt's control line names another run commit than its git line")
+    out += [f"env.txt's control: {x}" for x in G.pilot_commit_problems(m.group(2), m.group(3), ROOT)]
+    out += w_control.history(pilot.parent)
+    median = MEDIAN_LINE.search(env)
+    if not median or got["cpu_median_cores"] is None or median.group(1) != f"{got['cpu_median_cores']:.3f}":
+        out.append("env.txt's CPU median is not the load pilot's")
+    return out
+
+
 def load_block(bdir: Path, template: dict, build: dict, order: list[str], meta: dict,
-               median: float | None) -> dict:
+               median: float | None, end: float | None = None) -> dict:
+    """A block as the report reads it. `end`: the block's end, for the driver's check before the completion mark is
+    written; without it, the mark's time."""
     g = int(BLOCK_DIR.fullmatch(bdir.name).group(1))
     x = W.schedule()[g]
     env = D.read_text(bdir / "env.txt") or ""
-    problems = env_problems(env)
+    problems = block_env_problems(env, bdir.parent)
     for marker in ("STOPPED.txt", "INTERFERENCE.json"):
         if (bdir / marker).exists():
             problems.append(f"{marker}: {(D.read_text(bdir / marker) or '').strip()[:200]}")
-    if not (bdir / "BLOCK_COMPLETE").exists():
-        problems.append("no BLOCK_COMPLETE")
+    if end is None:
+        if not (bdir / "BLOCK_COMPLETE").exists():
+            problems.append("no BLOCK_COMPLETE")
+        end = TR.epoch(D.read_text(bdir / "BLOCK_COMPLETE") or "")
     if not t_gate.recorded_ok(D.read_text(bdir / "gpu_state_after.txt") or ""):
         problems.append("the card at offsets 0 and 350 W after the block is not recorded")
     xids = D.kernel_xids(bdir)          # None for no file and for text that is not a kernel log, `UNAVAILABLE` too
@@ -286,7 +345,8 @@ def load_block(bdir: Path, template: dict, build: dict, order: list[str], meta: 
     if executed_order(got) != [a for a in x["arms"] if a in executed_order(got)]:
         problems.append(f"the arms ran in another order than the block's: {executed_order(got)}")
     if (bdir / "watch.jsonl").is_file():
-        broken, power = clock_and_power(bdir / "watch.jsonl", x["clock"], median)
+        start = TR.epoch(str(got["man"].get("created") or ""))
+        broken, power = clock_and_power(bdir / "watch.jsonl", x["clock"], median, start, end)
         problems += broken
     else:
         power = {}
@@ -300,8 +360,23 @@ def load_block(bdir: Path, template: dict, build: dict, order: list[str], meta: 
             else:
                 not_counted.append({"arm": arm, "tag": r.get("tag"), "why": why})
     missing = [a for a in x["arms"] if a not in got["counted"]]
-    return {"g": g, "round": x["round"], "clock": x["clock"], "rows": rows, "not_counted": not_counted,
-            "missing": missing, "problems": problems, "notes": got["notes"], "power": power, "dir": bdir}
+    answered = {(arm, r.get("tag")): r for arm, a in got["counted"].items() for r in a["res"]["rows"]}
+    return {"g": g, "round": x["round"], "clock": x["clock"], "rows": rows, "answered": answered,
+            "not_counted": not_counted, "missing": missing, "problems": problems, "notes": got["notes"],
+            "power": power, "dir": bdir, "harness": (got["man"].get("runner_sha256"),
+                                                     got["man"].get("harness_tree_sha"))}
+
+
+def block_gate(bdir: Path, median: float, end: float) -> list[str]:
+    """What would keep the report from counting a block, checked by the driver before the block's completion mark.
+    `end`: when its watcher stopped."""
+    build, why = build_record()
+    template = D.read_json(T_MANIFEST)
+    if why or not isinstance(template, dict):
+        return [why or f"{T_MANIFEST} cannot be read"]
+    order, meta = order_and_meta()
+    b = load_block(bdir, template, build, order, meta, median, end=end)
+    return b["problems"] + [f"no counted {a}" for a in b["missing"]]
 
 
 # ------------------------------------------------------------------ the sessions ----
@@ -354,20 +429,35 @@ def table(chosen: dict[int, dict]) -> dict:
     return out
 
 
+def answered(chosen: dict[int, dict]) -> dict:
+    """{(clock, arm, tag, round): row} of every response of the counted arm-runs of the rounds read, counted or
+    not: the texts the known negative compares."""
+    return {(b["clock"], arm, tag, r): row for r, s in chosen.items() for b in s["blocks"]
+            for (arm, tag), row in b["answered"].items()}
+
+
 def known_negative(tab: dict, order: list[str]) -> dict:
-    """An arm and prompt judged with at least KN_MIN counted requests over every block, differing when their texts
-    are not all the same; it holds when at most KN_SHARE of the judged pairs differ."""
-    judged, differing = 0, []
+    """An arm and prompt judged with at least KN_MIN responses over every block, differing when their texts are not
+    all the same; it holds when at most KN_SHARE of the judged pairs differ. Also every pair that differs at all,
+    and whether no pair lacks a response, for the prediction that every text is the same."""
+    texts: dict[tuple, list] = {}
+    for (_, arm, tag, _), row in tab.items():
+        texts.setdefault((arm, tag), []).append(NP.text(row))
+    judged, differing, any_differ, complete = 0, [], [], True
     for arm in W.ARMS:
         for tag in order:
-            texts = [NP.text(row) for (c, a, t, r), row in tab.items() if a == arm and t == tag]
-            if len(texts) < W.KN_MIN:
+            got = texts.get((arm, tag), [])
+            complete &= len(got) == W.ROUNDS * len(W.CLOCKS)
+            if len(set(got)) > 1:
+                any_differ.append((arm, tag))
+            if len(got) < W.KN_MIN:
                 continue
             judged += 1
-            if len(set(texts)) > 1:
+            if len(set(got)) > 1:
                 differing.append((arm, tag))
     holds = len(differing) <= W.KN_SHARE * judged if judged else None
-    return {"judged": judged, "differing": differing, "holds": holds}
+    return {"judged": judged, "differing": differing, "holds": holds, "any_differ": any_differ,
+            "complete": complete}
 
 
 def values(tab: dict, clock, think: bool, depth: int, order: list[str]) -> dict:
@@ -383,14 +473,32 @@ def values(tab: dict, clock, think: bool, depth: int, order: list[str]) -> dict:
     return out
 
 
-def estimates(tab: dict, order: list[str], kn_holds: bool | None) -> list[dict]:
+def estimates(tab: dict, order: list[str], kn_holds: bool | None, rounds: int) -> list[dict]:
+    """The comparisons; no verdict until all the registered rounds are read."""
     out = []
     for clock, think, depth in W.COMPARISONS:
         e = G.estimate(values(tab, clock, think, depth, order), W.LEVEL, [], min_blocks=W.MIN_ROUNDS,
                        min_docs=len(order) - W.MAX_SHORT, units=order)
         e.update(clock=clock, think=think, depth=depth)
-        e["verdict"] = W.verdict(e["lo"], e["hi"]) if e["judged"] and kn_holds else "not judged"
+        ok = e["judged"] and kn_holds and rounds == W.ROUNDS
+        e["verdict"] = W.verdict(e["lo"], e["hi"]) if ok else "not judged"
         out.append(e)
+    return out
+
+
+def within_pair(tab: dict, order: list[str]) -> list[dict]:
+    """Each depth against depth 2 of the same thinking at each clock pair, over prompts and rounds, with 95 %
+    intervals: described, no verdict."""
+    out = []
+    for clock in W.CLOCKS:
+        for think, depth in W.PAIRS:
+            d_arm, two = W.arm(depth, think), W.arm(2, think)
+            vals = {(tag, r): D.rate(tab[(clock, d_arm, tag, r)]) - D.rate(tab[(clock, two, tag, r)])
+                    for tag in order for r in range(1, W.ROUNDS + 1)
+                    if (clock, d_arm, tag, r) in tab and (clock, two, tag, r) in tab}
+            e = G.estimate(vals, 0.95, [], min_blocks=W.MIN_ROUNDS, min_docs=len(order) - W.MAX_SHORT, units=order)
+            e.update(clock=clock, think=think, depth=depth)
+            out.append(e)
     return out
 
 
@@ -410,23 +518,22 @@ def rates(tab: dict, order: list[str]) -> dict:
 
 
 def predictions_held(est: list[dict], kn: dict) -> list[tuple[str, bool | None]]:
-    """Each registered prediction against the reading; None where it cannot be judged."""
+    """Each registered prediction against the reading ("Scoring"); None where it is not scored."""
     def one(clock, think, depth):
         return next(e for e in est if (e["clock"], e["think"], e["depth"]) == (clock, think, depth))
 
     def all_of(flags):
         return None if None in flags else all(flags)
 
-    def verdict_is(e, v):
-        return None if e["verdict"] == "not judged" else e["verdict"] == v
+    def scored(e, holds):
+        return None if e["verdict"] == "not judged" else holds(e)
 
     low, five = W.CLOCKS[1], [c for c in W.CLOCKS if c[1] == 5001]
-    p1 = all_of([verdict_is(one(low, True, 0), "changed, lower"), verdict_is(one(low, True, 1), "not clearly changed"),
-                 verdict_is(one(low, True, 3), "changed, higher")])
-    p2 = all_of([None if e["m"] is None else e["m"] > 0 for e in (one(low, True, 4), one(low, False, 3))])
-    p3 = all_of([None if e["m"] is None else e["m"] <= math.log(1.01)
-                 for e in (one(c, True, d) for c in five for d in (3, 4))])
-    p4 = None if kn["holds"] is None else not kn["differing"]
+    p1 = all_of([scored(one(low, True, d), lambda e: e["verdict"] == v) for d, v in
+                 ((0, "changed, lower"), (1, "not clearly changed"), (3, "changed, higher"))])
+    p2 = all_of([scored(e, lambda e: e["m"] > 0) for e in (one(low, True, 4), one(low, False, 3))])
+    p3 = all_of([scored(one(c, True, d), lambda e: e["m"] <= math.log(1.01)) for c in five for d in (3, 4)])
+    p4 = False if kn["any_differ"] else True if kn["complete"] else None
     return list(zip(W.predictions(), (p1, p2, p3, p4)))
 
 
@@ -436,16 +543,23 @@ def pct(x: float) -> str:
 
 def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> list[str]:
     tab = table(chosen)
-    kn = known_negative(tab, order)
-    est = estimates(tab, order, kn["holds"])
+    kn = known_negative(answered(chosen), order)
+    est = estimates(tab, order, kn["holds"], len(chosen))
     out = ["# Phase W", "", "## Sessions", "", "| session | round | read | why not |", "|---|---|---|---|"]
     for s in sorted(sessions, key=lambda s: s["name"]):
         why = s["breach"] + [f"b{b['g']:02d}: {x}" for b in s["blocks"]
                              for x in b["problems"] + [f"no counted {a}" for a in b["missing"]]]
+        if len(s["blocks"]) < len(W.CLOCKS):
+            why.append(f"{len(s['blocks'])} of its {len(W.CLOCKS)} blocks")
         read = chosen.get(s["round"]) is s
         out.append(f"| {s['name']} | {s['round']} | {'yes' if read else 'no'} | "
                    f"{'' if read else '; '.join(why[:4]) or 'an earlier session of the round passes'} |")
     out += ["", f"Rounds read: {len(chosen)} of {W.ROUNDS}. Counted requests: {len(tab)}.", ""]
+    if len(chosen) < W.ROUNDS:
+        out += [f"No comparison is judged until all {W.ROUNDS} rounds are read.", ""]
+    trees = {b["harness"] for s in chosen.values() for b in s["blocks"]}
+    if len(trees) > 1:
+        out += [f"The blocks read ran {len(trees)} different harness trees (the runner's and the tree's sha256).", ""]
     out += [f"Known negative: {len(kn['differing'])} of {kn['judged']} arm-prompt pairs differ in their text; "
             f"{'it holds' if kn['holds'] else 'it fails, and no comparison is judged' if kn['holds'] is False else 'not judged'}."]
     out += ["", "## Comparisons", "",
@@ -458,6 +572,14 @@ def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> li
             continue
         out.append(f"| {W.clock_name(e['clock'])} | {'on' if e['think'] else 'off'} | {e['depth']} | {pct(e['m'])} | "
                    f"{pct(e['lo'])} to {pct(e['hi'])} | {len(e['docs'])} | {e['verdict']} |")
+    out += ["", "## Each depth against depth 2 at each pair", "", "Ratio of decode rates, with its 95 % interval; "
+            "described, no verdict.", "", "| clock pair | thinking | depth | ratio to depth 2 | interval | prompts |",
+            "|---|---|---|---|---|---|"]
+    for e in within_pair(tab, order):
+        ratio = "-" if e["m"] is None else f"{math.exp(e['m']):.3f}"
+        interval = "-" if e["m"] is None else f"{math.exp(e['lo']):.3f} to {math.exp(e['hi']):.3f}"
+        out.append(f"| {W.clock_name(e['clock'])} | {'on' if e['think'] else 'off'} | {e['depth']} | {ratio} | "
+                   f"{interval} | {len(e['docs'])} |")
     got = rates(tab, order)
     out += ["", "## Rates", "", "Geometric mean of the server's decode rate, tok/s, over the prompts every arm has at "
             "that pair.", "",
@@ -468,7 +590,8 @@ def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> li
             f"{got[(c, arm)][0]:.1f}" if (c, arm) in got else "-" for c in W.CLOCKS) + " |")
     best = {c: max((d for d in W.ON_DEPTHS if (c, W.arm(d)) in got), key=lambda d: got[(c, W.arm(d))][0],
                    default=None) for c in W.CLOCKS}
-    out += ["", "Fastest depth with thinking on: " + ", ".join(f"{W.clock_name(c)} {best[c]}" for c in W.CLOCKS) + "."]
+    out += ["", "Depth with the highest rate, thinking on (a point estimate that no test stands behind): "
+            + ", ".join(f"{W.clock_name(c)} {best[c]}" for c in W.CLOCKS) + "."]
     out += ["", "## Blocks", "", "| block | clock pair | loaded samples | off the clocks | median power, W | highest "
             "temperature, C | requests not counted |", "|---|---|---|---|---|---|---|"]
     for r, s in sorted(chosen.items()):
@@ -499,6 +622,10 @@ def reading(dirs: list[Path]) -> list[str]:
     for d in dirs:
         if not SESSION_DIR.fullmatch(d.name):
             raise SystemExit(f"{d} is not a session directory w1_<stamp>")
+        there = {x.name for x in d.parent.iterdir() if x.is_dir() and SESSION_DIR.fullmatch(x.name)}
+        left = there - {x.name for x in dirs if x.parent == d.parent}
+        if left:
+            raise SystemExit(f"{d.parent} also holds {', '.join(sorted(left))}: the report is given every session")
         sessions.append(load_session(d, template, build, order, meta))
     return lines(sessions, chosen_sessions(sessions), order)
 

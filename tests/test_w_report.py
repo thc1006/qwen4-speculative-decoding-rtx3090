@@ -2,26 +2,51 @@
 with the rates of each arm at each clock pair set by factors the test knows."""
 from __future__ import annotations
 
+import datetime as dt
 import functools
 import hashlib
 import json
 import math
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
 import d_report as D  # noqa: E402
 import n_builds as NB  # noqa: E402
+import s_plan  # noqa: E402
 import t_klog  # noqa: E402
 import t_predictions as T  # noqa: E402
+import w_control  # noqa: E402
 import w_predictions as W  # noqa: E402
 import w_report as WR  # noqa: E402
 
 T_RUN = ROOT / W.T_RUN
+COMMIT = "a" * 40
+CREATED = "2027-01-02T00:00:00+0800"
+START = dt.datetime.fromisoformat(CREATED).timestamp()
+END = START + 400                                          # the block's completion, and its watcher's end
+PASSED = {"verdict": "pass", "reasons": [], "commit": COMMIT, "cpu_median_cores": 0.1}
+PATCHES: list = []
+
+
+def setUpModule():
+    """The load pilot and its commit are held by tests.test_w_run and the report's env checks below."""
+    PATCHES.extend([mock.patch.object(w_control, "control", lambda pilot: dict(PASSED)),
+                    mock.patch.object(w_control, "history", lambda root: []),
+                    mock.patch.object(WR.G, "pilot_commit_problems", lambda *a: [])])
+    for x in PATCHES:
+        x.start()
+
+
+def tearDownModule():
+    while PATCHES:
+        PATCHES.pop().stop()
 ARM_OF_T = {a: a for a in T.ARMS}
 ARM_OF_T[W.arm(4)] = W.arm(2)                              # depth 4 from depth 2's record
 
@@ -85,7 +110,7 @@ def block(bdir: Path, g: int, factor, edit=None, clocks_off: int = 0, connection
     run = bdir / "run"
     run.mkdir(parents=True)
     man = WR.expected_manifest(template(), build(), order, list(x["arms"]), g)
-    man["created"] = "2027-01-02T00:00:00+0800"
+    man["created"] = CREATED
     records = {}
     for i, arm in enumerate(x["arms"]):
         r = json.loads(t_record(arm))
@@ -112,21 +137,24 @@ def write_block_files(bdir: Path, g: int, clocks_off: int = 0) -> None:
     card = {"graphics_clock_offset": 0, "memory_clock_offset": 0, "power_limit_w": T.POWER_LIMIT_W,
             "enforced_power_limit_w": T.POWER_LIMIT_W, "default_limit_w": T.POWER_LIMIT_W,
             "card": "NVIDIA GeForce RTX 3090", "driver": T.DRIVER}
-    env = ["git: " + "a" * 40 + " 0 modified tracked files", f"kernel: {T.KERNEL}",
+    env = [f"git: {COMMIT} 0 modified tracked files", f"kernel: {T.KERNEL}",
            "kernel log: read by journalctl -k before the run",
            f"build's record: {W.BUILD_RECORD} sha256 {W.BUILD_RECORD_SHA}; 15 files, 0 differences",
-           "card: " + json.dumps(card), "other processes' cores, median of the pilot's windows: 0.100"]
+           "card: " + json.dumps(card), f"pilot: 0  run: w1  seed: {W.SEED}",
+           f"positive control: pass wload_20270101_000000 pilot commit {COMMIT} run commit {COMMIT}",
+           "other processes' cores, median of the pilot's windows: 0.100"]
+    env += [f"model file {path}: sha256 {sha}" for _, path, sha, _ in s_plan.files()]
     (bdir / "env.txt").write_text("\n".join(env) + "\n", encoding="utf-8")
     (bdir / "gpu_state_after.txt").write_text(json.dumps(card) + "\n", encoding="utf-8")
     (bdir / "kernel.log").write_text(t_klog.NONE, encoding="utf-8")
-    (bdir / "BLOCK_COMPLETE").write_text("2027-01-02T01:00:00+08:00\n", encoding="utf-8")
+    (bdir / "BLOCK_COMPLETE").write_text("2027-01-02T00:06:40+08:00\n", encoding="utf-8")
     gpu = {"procs": [{"pid": 7, "mib": 20000, "ours": True}], "used_mib": [20500, 20500], "util": 90,
            "mem_mhz": x["clock"][1], "gr_mhz": x["clock"][0], "power_w": 200.0, "temp_c": 60, "limit_w": 350.0,
            "enforced_w": 350.0, "reasons": 0, "proc_use": {"ours": 90, "other": 0}}
     lines = []
     for i in range(200):
         g_ = dict(gpu, gr_mhz=2100) if i < clocks_off else gpu
-        lines.append(json.dumps({"t": float(i), "gpu": g_, "swap_kb": 0, "busy_s": i * 0.1, "unit_usec": i * 1e5,
+        lines.append(json.dumps({"t": START - 2 + 2 * i, "gpu": g_, "swap_kb": 0, "busy_s": i * 0.1, "unit_usec": i * 1e5,
                                  "stop_file": False}))
     (bdir / "watch.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -177,9 +205,9 @@ class Sessions(unittest.TestCase):
     def test_the_known_factors_are_the_verdicts(self):
         tab = WR.table(self.chosen)
         self.assertEqual(len(tab), 4 * 4 * 7 * 40)
-        kn = WR.known_negative(tab, self.order)
-        self.assertEqual((kn["holds"], kn["differing"], kn["judged"]), (True, [], 7 * 40))
-        est = {(e["clock"], e["think"], e["depth"]): e for e in WR.estimates(tab, self.order, kn["holds"])}
+        kn = WR.known_negative(WR.answered(self.chosen), self.order)
+        self.assertEqual((kn["holds"], kn["differing"], kn["judged"], kn["complete"]), (True, [], 7 * 40, True))
+        est = {(e["clock"], e["think"], e["depth"]): e for e in WR.estimates(tab, self.order, kn["holds"], 4)}
         self.assertEqual(len(est), 15)
         low = (1200, 9501)
         for key, verdict, change in (((low, True, 0), "changed, lower", 0.98), ((low, True, 3), "changed, higher", 1.02),
@@ -197,11 +225,29 @@ class Sessions(unittest.TestCase):
         text = "\n".join(WR.lines(self.loaded, self.chosen, self.order))
         self.assertIn("Rounds read: 4 of 4. Counted requests: 4480.", text)
         self.assertIn("| g1200m9501 | on | 0 | -2.0", text)
-        self.assertIn("Fastest depth with thinking on:", text)
+        self.assertIn("Depth with the highest rate, thinking on (a point estimate that no test stands behind):", text)
+        self.assertIn("## Each depth against depth 2 at each pair", text)
+        self.assertIn("| g1200m9501 | on | 0 | 0.", text.split("## Each depth against depth 2 at each pair")[1])
+        self.assertNotIn("No comparison is judged until", text)
 
     def test_a_block_read_from_its_record(self):
         got = WR.retries(self.dirs[0] / "b00")
         self.assertEqual(got, [])
+
+    def test_no_comparison_is_judged_until_all_four_rounds_are_read(self):
+        chosen = {r: s for r, s in self.chosen.items() if r != 4}
+        kn = WR.known_negative(WR.answered(chosen), self.order)
+        self.assertIs(kn["complete"], False)
+        est = WR.estimates(WR.table(chosen), self.order, kn["holds"], len(chosen))
+        self.assertEqual({e["verdict"] for e in est}, {"not judged"})
+        self.assertEqual([h for _, h in WR.predictions_held(est, kn)], [None, None, None, None])
+        self.assertIn("No comparison is judged until all 4 rounds are read.",
+                      "\n".join(WR.lines(self.loaded[:3], chosen, self.order)))
+
+    def test_every_session_there_is_must_be_given(self):
+        with self.assertRaises(SystemExit) as e:
+            WR.reading(self.dirs[:3])
+        self.assertIn(f"also holds {self.dirs[3].name}: the report is given every session", str(e.exception))
 
 
 class Refused(unittest.TestCase):
@@ -216,6 +262,132 @@ class Refused(unittest.TestCase):
 
     def first_block(self):
         return next(g for g, x in enumerate(W.schedule()) if x["round"] == 1)
+
+    def one_block(self, change, **kw):
+        """The first block of a fresh session after `change(bdir)`, as the report reads it."""
+        d, _ = self.load(**kw)
+        bdir = d / f"b{self.first_block():02d}"
+        change(bdir)
+        order, meta = WR.order_and_meta()
+        return WR.load_block(bdir, template(), build(), order, meta, 0.1)
+
+    def test_a_model_file_that_changed_while_it_ran(self):
+        def changed(bdir):
+            (bdir / "run" / "RUN_FAILED.json").write_text(json.dumps({"problems": ["a model file changed: x"]}),
+                                                          encoding="utf-8")
+        self.assertIn("run: a model file changed: x", self.one_block(changed)["problems"])
+
+    def test_a_model_file_that_changed_while_a_retry_ran(self):
+        g = self.first_block()
+        arm = W.schedule()[g]["arms"][0]
+
+        def edit(man, records):
+            records[arm]["crashed"] = [{"class": "O", "phase": "x"}]
+        d, _ = self.load(**{f"b{g:02d}": {"edit": edit}})
+        bdir = d / f"b{g:02d}"
+        order, meta = WR.order_and_meta()
+        rd = bdir / f"retry1_{arm}"
+        rd.mkdir()
+        man = WR.expected_manifest(template(), build(), order, [arm], g)
+        (rd / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+        r = json.loads(t_record(arm))
+        r["block"] = g
+        (rd / f"{arm}__rep0.json").write_text(json.dumps(r), encoding="utf-8")
+        (rd / "RUN_FAILED.json").write_text(json.dumps({"problems": ["a model file changed: y"]}), encoding="utf-8")
+        got = WR.load_block(bdir, template(), build(), order, meta, 0.1)
+        self.assertIn(f"retry1_{arm}: a model file changed: y", got["problems"])
+
+    def test_a_session_short_of_blocks_says_so_and_names_no_other(self):
+        d, _ = self.load()
+        shutil.rmtree(d / f"b{max(g for g, x in enumerate(W.schedule()) if x['round'] == 1):02d}")
+        order, meta = WR.order_and_meta()
+        s = WR.load_session(d, template(), build(), order, meta)
+        text = "\n".join(WR.lines([s], WR.chosen_sessions([s]), order))
+        self.assertIn(f"| {d.name} | 1 | no | 3 of its 4 blocks |", text)
+
+    def test_blocks_of_other_harness_trees_are_named(self):
+        g = self.first_block()
+
+        def edit(man, records):
+            man["runner_sha256"] = "d" * 64
+        _, s = self.load(**{f"b{g:02d}": {"edit": edit}})
+        order, _ = WR.order_and_meta()
+        text = "\n".join(WR.lines([s], {1: s}, order))
+        self.assertIn("The blocks read ran 2 different harness trees", text)
+
+    def test_a_record_without_its_list_of_crashes_is_not_counted(self):
+        arm = W.schedule()[self.first_block()]["arms"][0]
+
+        def edit(man, records):
+            records[arm]["crashed"] = None
+        got = self.one_block(lambda bdir: None, **{f"b{self.first_block():02d}": {"edit": edit}})
+        self.assertEqual(got["missing"], [arm])
+        self.assertTrue(any("its crashes are not a list" in x for x in got["notes"]), got["notes"])
+
+    def test_the_watchers_samples_cover_the_block_and_show_a_servers_use(self):
+        def cut(bdir):
+            lines = (bdir / "watch.jsonl").read_text(encoding="utf-8").splitlines()
+            (bdir / "watch.jsonl").write_text("\n".join(lines[:150]) + "\n", encoding="utf-8")
+
+        def garbled(bdir):
+            with open(bdir / "watch.jsonl", "a", encoding="utf-8") as f:
+                f.write("{half\n")
+
+        def late(bdir):
+            lines = (bdir / "watch.jsonl").read_text(encoding="utf-8").splitlines()
+            (bdir / "watch.jsonl").write_text("\n".join(lines[5:]) + "\n", encoding="utf-8")
+
+        def unused(bdir):
+            lines = (bdir / "watch.jsonl").read_text(encoding="utf-8").splitlines()
+            out = [json.dumps(dict(s, gpu=dict(s["gpu"], proc_use={"ours": 0, "other": 0})))
+                   for s in map(json.loads, lines)]
+            (bdir / "watch.jsonl").write_text("\n".join(out) + "\n", encoding="utf-8")
+
+        for change, want in ((cut, "does not cover the block"), (late, "does not cover the block"),
+                             (garbled, "1 lines of watch.jsonl are not samples"),
+                             (unused, "per-process reading")):
+            with self.subTest(want=want):
+                got = self.one_block(change)
+                self.assertTrue(any(want in x for x in got["problems"]), got["problems"])
+
+    def test_the_load_pilot_the_block_names(self):
+        def drop(prefix):
+            def change(bdir):
+                lines = (bdir / "env.txt").read_text(encoding="utf-8").splitlines()
+                (bdir / "env.txt").write_text("".join(x + "\n" for x in lines if not x.startswith(prefix)),
+                                              encoding="utf-8")
+            return change
+
+        for prefix, want in (("positive control:", "names no load pilot that passed"),
+                             ("pilot: 0", "does not record a block of this run"),
+                             ("model file ", "hashed to its registered sha256")):
+            with self.subTest(prefix=prefix):
+                got = self.one_block(drop(prefix))
+                self.assertTrue(any(want in x for x in got["problems"]), got["problems"])
+        for verdict, want in ((dict(PASSED, verdict="fail", reasons=["a hang"]), "does not pass its control: a hang"),
+                              (dict(PASSED, commit="b" * 40), "not the commit env.txt gives"),
+                              (dict(PASSED, cpu_median_cores=0.2), "CPU median is not the load pilot's")):
+            with self.subTest(want=want), mock.patch.object(w_control, "control", lambda p, v=verdict: v):
+                got = self.one_block(lambda bdir: None)
+                self.assertTrue(any(want in x for x in got["problems"]), got["problems"])
+        def other_commit(bdir):
+            env = (bdir / "env.txt").read_text(encoding="utf-8")
+            (bdir / "env.txt").write_text(env.replace(f"git: {COMMIT}", "git: " + "c" * 40), encoding="utf-8")
+        self.assertIn("env.txt's control line names another run commit than its git line",
+                      self.one_block(other_commit)["problems"])
+        with mock.patch.object(WR.G, "pilot_commit_problems", lambda *a: ["the trees differ"]):
+            self.assertIn("env.txt's control: the trees differ", self.one_block(lambda bdir: None)["problems"])
+        with mock.patch.object(w_control, "history", lambda root: ["two pilots failed"]):
+            self.assertIn("two pilots failed", self.one_block(lambda bdir: None)["problems"])
+
+    def test_the_drivers_gate_is_the_reports_checks_before_the_mark(self):
+        d, _ = self.load()
+        bdir = d / f"b{self.first_block():02d}"
+        (bdir / "BLOCK_COMPLETE").unlink()
+        self.assertEqual(WR.block_gate(bdir, 0.1, END), [])
+        arm = W.schedule()[self.first_block()]["arms"][1]
+        (bdir / "run" / f"{arm}__rep0.json").unlink()
+        self.assertIn(f"no counted {arm}", WR.block_gate(bdir, 0.1, END))
 
     def test_a_connection_in_the_session(self):
         _, s = self.load(connections=1)
@@ -341,16 +513,39 @@ class TheKnownNegative(unittest.TestCase):
             tab[(W.REF, W.arm(0), t, 1)] = dict(row, content="b")
         kn = WR.known_negative(tab, order)
         self.assertEqual((len(kn["differing"]), kn["holds"]), (3, False))
-        est = WR.estimates(tab, order, kn["holds"])
+        est = WR.estimates(tab, order, kn["holds"], 4)
         self.assertEqual({e["verdict"] for e in est}, {"not judged"})
+        self.assertEqual([h for _, h in WR.predictions_held(est, kn)], [None, None, None, False])
 
-    def test_a_prompt_needs_twelve_counted_requests(self):
+    def test_a_prompt_needs_twelve_responses(self):
         order = ["t0"]
         row = {"content": "a"}
         tab = {(c, W.arm(0), "t0", r): row for c in W.CLOCKS for r in (1, 2, 3)}
         self.assertEqual(WR.known_negative(tab, order)["judged"], 1)
         tab.popitem()
-        self.assertEqual(WR.known_negative(tab, order)["judged"], 0)
+        got = WR.known_negative(tab, order)
+        self.assertEqual((got["judged"], got["complete"], got["any_differ"]), (0, False, []))
+        tab[(W.REF, W.arm(0), "t0", 1)] = {"content": "b"}
+        self.assertEqual(WR.known_negative(tab, order)["any_differ"], [(W.arm(0), "t0")])
+
+    def test_a_response_too_short_to_count_is_still_compared(self):
+        """A response that diverged and stopped early is left out of the rates, and seen by the known negative."""
+        tmp = tempfile.TemporaryDirectory(prefix="qwen4-w-report-")
+        self.addCleanup(tmp.cleanup)
+        g = next(g for g, x in enumerate(W.schedule()) if x["round"] == 1)
+        arm = W.schedule()[g]["arms"][0]
+
+        def edit(man, records):
+            row = records[arm]["rows"][0]
+            row.update(content="other", reasoning_content="", predicted_n=20, completion_tokens=20)
+            row["timings"]["predicted_n"] = 20
+        d = session(Path(tmp.name), "20270101_000000", 1, lambda c, a: 1.0, **{f"b{g:02d}": {"edit": edit}})
+        order, meta = WR.order_and_meta()
+        s = WR.load_session(d, template(), build(), order, meta)
+        block_ = next(b for b in s["blocks"] if b["g"] == g)
+        short = [x for x in block_["not_counted"] if x["arm"] == arm]
+        self.assertEqual(len(short), 1, (block_["not_counted"], block_["notes"]))
+        self.assertIn((arm, short[0]["tag"]), WR.known_negative(WR.answered({1: s}), order)["any_differ"])
 
 
 class TheRates(unittest.TestCase):

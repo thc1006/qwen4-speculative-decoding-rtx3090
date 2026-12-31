@@ -36,12 +36,15 @@ import t_run  # noqa: E402
 import t_watch  # noqa: E402
 import w_control  # noqa: E402
 import w_predictions as W  # noqa: E402
+import w_report  # noqa: E402
 import w_watch  # noqa: E402
 
 Stop, now = t_run.Stop, t_run.now
 CUDA_LIB = f"{W.ROOT_DIR}/cuda-13.3.1/lib"
 PILOT_PREFIX, RUN_PREFIX = "wload_", "w1_"
 STAMP = re.compile(r"\d{8}_\d{6}")
+LOAD_WAIT_S = 300                   # a chained block starts as the one before ends, its load average still high
+RESTORE_TIMER = "qwen4w-restore.timer"
 
 
 def unit_of(block: int | None) -> str:
@@ -82,9 +85,36 @@ def earlier_blocks(session: Path, g: int) -> list[str]:
             if not (session / f"b{i:02d}" / "BLOCK_COMPLETE").is_file()]
 
 
-def preflight(env: dict[str, str], build: dict, record) -> dict:
-    """Phase T's preflight with this phase's registration, stop file, build record and prompts."""
+def settle(record, limit_s: float = LOAD_WAIT_S, every_s: float = 10) -> None:
+    """Wait, at most limit_s, for the load average to fall below the preflight's limit before it reads it."""
+    start = time.monotonic()
+    while t_run.loadavg() >= t_run.IDLE_LOAD and time.monotonic() - start < limit_s:
+        time.sleep(every_s)
+    record(f"waited {time.monotonic() - start:.0f} s for the load average")
+
+
+def unit_problems(unit: str) -> list[str]:
+    """The timer that restores the card whatever the units do must be set, and no other unit of this phase running."""
+    def said(*args: str) -> str:
+        return subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=20).stdout
+
+    out = []
+    state = said("is-active", RESTORE_TIMER).strip()
+    if state != "active":
+        out.append(f"{RESTORE_TIMER} is {state or 'not there'}: the timer that restores the card is not set")
+    listed = said("list-units", "--no-legend", "--plain", "--state=active,activating", "qwen4w-*.service")
+    others = sorted(x.split()[0] for x in listed.splitlines() if x.split() and x.split()[0] != unit)
+    if others:
+        out.append(f"another unit of this phase is running: {', '.join(others)}")
+    return out
+
+
+def preflight(env: dict[str, str], build: dict, record, unit: str) -> dict:
+    """Phase T's preflight with this phase's registration, stop file, build record and prompts, the restore timer and
+    a wait for the load the block before left."""
+    settle(record)
     bad = t_run.host_checks(record)
+    bad += unit_problems(unit)
     if Path(W.STOP_FILE).exists():
         bad.append(f"a file at {W.STOP_FILE}")
     card = t_watch.Card()
@@ -198,6 +228,8 @@ def main(argv: list[str]) -> int:
     if not a.pilot and not (a.session and STAMP.fullmatch(a.session) and a.pilot_dir):
         ap.error("--block needs --session YYYYmmdd_HHMMSS and --pilot-dir")
     signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    if not a.pilot and a.pilot_dir.resolve().parent != ROOT / "results" / "pilot":
+        ap.error("--pilot-dir is a load pilot under this tree's results/pilot")
     for sig in signals:
         signal.signal(sig, t_run.on_signal)
     clock = W.REF if a.pilot else W.schedule()[a.block]["clock"]
@@ -232,12 +264,23 @@ def main(argv: list[str]) -> int:
     record("host: <host>, Phase T's second host")
     d = None
     start = time.time()
+    logged = False
+
+    def kernel_log() -> None:
+        try:
+            p = subprocess.run(shlex.split(W.KERNEL_LOG_CMD.replace("{since}", str(int(start)))), cwd=ROOT,
+                               capture_output=True, text=True, timeout=60)
+            text = p.stdout if p.returncode == 0 else "KERNEL LOG UNAVAILABLE\n"
+        except (OSError, subprocess.TimeoutExpired):
+            text = "KERNEL LOG UNAVAILABLE\n"
+        (out / "kernel.log").write_text(text, encoding="utf-8")
     try:
-        cg = own_cgroup(unit_of(None if a.pilot else a.block))
+        unit = unit_of(None if a.pilot else a.block)
+        cg = own_cgroup(unit)
         build = NB.read_record(W.BUILD_RECORD_SHA, ROOT, rel=W.BUILD_RECORD)
         base = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ")}
         env = runner_env(a.pilot, base, build["server"])
-        facts = preflight(env, build, record)
+        facts = preflight(env, build, record, unit)
         median = None if a.pilot else pilot_passed(a.pilot_dir.resolve(), facts["head"], record)
         record(f"pilot: {'load-w1' if a.pilot else '0'}  run: w1  seed: {W.SEED}")
         record(f"block: {'pilot' if a.pilot else a.block}  clocks: {W.clock_text(clock)}")
@@ -266,6 +309,14 @@ def main(argv: list[str]) -> int:
         (out / "gpu_state_after.txt").write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
         if bad:
             raise Stop("the card at the end: " + "; ".join(bad))
+        d.stop_watcher()                        # its samples are whole before the block is judged
+        ended = time.time()
+        kernel_log()
+        logged = True
+        if not a.pilot:                         # a block the report would not count ends its session here
+            why = w_report.block_gate(out, median, ended)
+            if why:
+                raise Stop("the block would not count: " + "; ".join(why[:5]))
         (out / "BLOCK_COMPLETE").write_text(now() + "\n", encoding="utf-8")
         print(f"done: {out}", flush=True)
         return 0
@@ -279,14 +330,8 @@ def main(argv: list[str]) -> int:
         if d is not None:
             d.stop_watcher()
             d.end_runners()
-        if made:
-            try:
-                p = subprocess.run(shlex.split(W.KERNEL_LOG_CMD.replace("{since}", str(int(start)))), cwd=ROOT,
-                                   capture_output=True, text=True, timeout=60)
-                text = p.stdout if p.returncode == 0 else "KERNEL LOG UNAVAILABLE\n"
-            except (OSError, subprocess.TimeoutExpired):
-                text = "KERNEL LOG UNAVAILABLE\n"
-            (out / "kernel.log").write_text(text, encoding="utf-8")
+        if made and not logged:
+            kernel_log()
 
 
 if __name__ == "__main__":

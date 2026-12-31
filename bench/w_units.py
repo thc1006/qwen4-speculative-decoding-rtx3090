@@ -5,7 +5,8 @@
     python3 bench/w_units.py --account NAME --round R --session STAMP --pilot-dir PATH --out DIR
 
 A round's four units start one after the other: each names the next in OnSuccess=, so a failed or stopped block ends
-the session. PATH is the pilot's directory on the second host.
+the session. The boot service and the package timers are restored after the last block, or after a block that did not
+succeed. PATH is the pilot's directory on the second host.
 """
 from __future__ import annotations
 
@@ -28,7 +29,8 @@ PATH_ARG = re.compile(r"/[A-Za-z0-9_./-]+")
 def render(account: str, what: str, clock: tuple[int, int], args: str, next_unit: str | None) -> str:
     text = TEMPLATE.read_text(encoding="utf-8")
     for k, v in (("@ACCOUNT@", account), ("@WHAT@", what), ("@CORE@", str(clock[0])), ("@MEM@", str(clock[1])),
-                 ("@ARGS@", args), ("@ONSUCCESS@", f"OnSuccess={next_unit}" if next_unit else "")):
+                 ("@ARGS@", args), ("@ONSUCCESS@", f"OnSuccess={next_unit}" if next_unit else ""),
+                 ("@NEXT@", next_unit or "")):
         text = text.replace(k, v)
     if "@" in text:
         raise ValueError("the template keeps a field not filled in")
