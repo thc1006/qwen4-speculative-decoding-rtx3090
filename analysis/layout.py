@@ -9,7 +9,7 @@ from __future__ import annotations
 import posixpath
 import re
 
-PHASES = ("l1", "l2", "l3", "a", "b", "d", "e", "f", "g", "h", "m", "i", "j", "k", "n", "p", "q", "r", "s", "t")
+PHASES = ("l1", "l2", "l3", "a", "b", "d", "e", "f", "g", "h", "m", "i", "j", "k", "n", "p", "q", "r", "s", "t", "v")
 PHASE_FILES = tuple(f"docs/phases/{x}.md" for x in PHASES)
 DOCS = ("docs/findings.md", "docs/settings.md", "docs/phases/README.md", *PHASE_FILES, "docs/crashes.md",
         "docs/limitations.md", "docs/upstream.md", "docs/methods.md", "docs/reproduce.md", "docs/host.md",
@@ -40,6 +40,7 @@ ANCHORS = {
     "r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks": "docs/phases/r.md",
     "s-the-draft-depth-on-100-prompts-not-used-to-choose-it": "docs/phases/s.md",
     "t-phase-ss-single-request-conditions-on-a-second-host": "docs/phases/t.md",
+    "v-the-draft-depth-with-two-and-four-requests-in-flight": "docs/phases/v.md",
     "the-crashes": "docs/crashes.md",
     "what-these-results-do-not-cover": "docs/limitations.md",
     "upstream-llamacpp": "docs/upstream.md",

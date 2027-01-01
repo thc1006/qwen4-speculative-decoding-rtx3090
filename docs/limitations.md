@@ -2,7 +2,7 @@
 
 - Two RTX 3090 cards, each in its own host: the first, overclocked as [the
   findings](findings.md) describe in every phase it ran but G, H, M, I,
-  J, K, N, P, Q, R and S; the second, at stock clocks, in Phase T alone.
+  J, K, N, P, Q, R, S and V; the second, at stock clocks, in Phase T alone.
 - Energy only in Phase K, and only the board's: read from NVML's counter and
   power field with no external meter, so its figures are ratios within one
   session, not calibrated joules, and the CPU, the memory and the rest of the
@@ -10,9 +10,9 @@
   changing with the limit, which nothing here tests. No limit below 220 W was
   run.
 - The card's memory temperature. Every reading of it that the llama-server
-  runs tried failed (`OSError: [Errno 22]`), in all 19 of them, so how hot the
+  runs tried failed (`OSError: [Errno 22]`), in all 20 of them, so how hot the
   GDDR6X ran is not known. Phase T's driver, on the second host, ran without
-  root, as registered, and did not try. On the first host, in all 19
+  root, as registered, and did not try. On the first host, in all 20
   llama-server runs, nvidia-smi's software thermal slowdown flag stood in
   telemetry samples, and its hardware thermal slowdown flag in 4 samples of
   Phases D2, E and P, all while requests ran and with no drop in the SM clock
@@ -21,17 +21,17 @@
   of Phase A's run, 14 of D1's, 7 of E's, 10 of F's, 5 of G's, 31 of J's, 183
   of M's, 209 of N's (178 of them in Qwen3.6's arms), 10 of P's, 2 of Q's and
   533 of S's (529 of them in its first run), and in none of A2's, D2's, D3's,
-  H's, I's, K's and R's. Samples under either flag were at most 6.1 % of an
-  arm's samples while those requests ran; in each arm their mean SM clock was
-  no more than 1.5 % below that of its other samples, and single ones up to
-  3.1 % below. The software flag also stood in 35 samples between a crashed
+  H's, I's, K's, R's and V's. Samples under either flag were at most 6.1 % of
+  an arm's samples while those requests ran; in each arm their mean SM clock
+  was no more than 1.5 % below that of its other samples, and single ones up
+  to 3.1 % below. The software flag also stood in 35 samples between a crashed
   arm-run's last answered request and its Xid, in Phases A to F (A 5, A2 4, D1
   5, D2 3, D3 4, E 2 and F 12). Which temperature raised either flag was not
   recorded (unregistered). On the second host, in Phase T, the software flag
   stood in 17 of 13,415 samples and the hardware flag in none (unregistered).
 - Two llama.cpp commits: `a274a3948`, on its own and, from Phase H, with
   #33778 cherry-picked, in every phase up to K; and upstream `4897f0762`,
-  which holds #33778 and #33702, in Phases N, P, Q, R, S and T. One
+  which holds #33778 and #33702, in Phases N, P, Q, R, S, T and V. One
   quantisation name for the measured models, UD-IQ4_XS: Qwen4's file, from
   Phase M also with the MTP layer of 2026-12-07 (the new file; the old file
   has the earlier layer), and in Phase N Qwen3.6's, whose recipe differs (D1's
@@ -51,20 +51,22 @@
 - MT-Bench's 40 first turns, short English prompts, in Phases A and D to F,
   eight documents with one question each in Phases G and J, 100 prompts from
   dolly, GSM8K and HumanEval in Phases H, M, I, K, N, P, Q and R, and 100
-  others from the same three sources in Phases S and T; responses up to 512
-  tokens, and up to 2,048 in Phases I, N, P, Q, R, S and T; thinking on, but
-  off in Phase D2, in two of Phase P's arms, in four of Phase R's, in four of
-  Phase S's and in four of Phase T's; greedy decoding, Phase Q's apart.
+  others from the same three sources in Phases S and T and 100 more in Phase
+  V; responses up to 512 tokens, and up to 2,048 in Phases I, N, P, Q, R, S, T
+  and V; thinking on, but off in Phase D2, in two of Phase P's arms, in four
+  of Phase R's, in four of Phase S's, in four of Phase T's and in ten of Phase
+  V's; greedy decoding, Phase Q's apart.
 - Mostly one request at a time. Phase D3 ran four and eight requests in flight
   with the old file on a274a3948, Phase P two and four with the new file at
-  depth 2 on 4897f0762, and Phase R two and four with the old file at depth 1
-  and the new file at depths 1 and 2 on the same build, and Phase S, on 100
-  other prompts, the new file at depths 1, 2 and 3, each slot with its own
-  16,384 tokens and no arm passing `-kvu`. Phase R chose the new file at depth
-  2 for two and for four requests in flight, which Phase S did not decide on
-  its prompts. Neither gives a setting for other numbers in flight, or for
-  thinking off above one request in flight, which neither measured; at eight,
-  MTP crashed in Phase D3 and has no ratio.
+  depth 2 on 4897f0762, Phase R two and four with the old file at depth 1 and
+  the new file at depths 1 and 2 on the same build, and Phases S and V, each
+  on 100 other prompts, the new file at depths 1, 2 and 3, V with thinking off
+  as well as on, each slot with its own 16,384 tokens and no arm passing
+  `-kvu`. Phase R chose the new file at depth 2 for two and for four requests
+  in flight. Phase S did not decide it on its prompts; Phase V bore it out on
+  its prompts with thinking on and chose it with thinking off. Of other
+  numbers in flight only Phase D3's eight was run, where MTP crashed and has
+  no ratio.
 - Each phase's comparisons ran in one session. Phase A was repeated whole, as
   A2, a day later; Phase P's T2 ran Phase N's Qwen4 comparison at depth 2
   again two days later, on the same build, file and 100 prompts (T2 is read
@@ -107,11 +109,13 @@
 - Other prompts. Phase A2 ran Phase A's 40 prompts again, and their per-prompt
   ratios correlate at 0.9998 over the 160 pairs of depth and prompt, so A2
   repeats the timing, not the prompts. Phases H, M, I, K, N, P, Q and R ran
-  the same 100 prompts, Phases S and T the same 100 others, and Phases G and J
-  the same eight documents. Only the draft depth at temperature 0 was tested
-  on prompts held out, Phase S's 100: it held with one request at a time, and
-  with two and four in flight it was not decided ([Phase
-  S](phases/s.md#s-the-draft-depth-on-100-prompts-not-used-to-choose-it)). Which depth
+  the same 100 prompts, Phases S and T the same 100 others, Phase V 100 more,
+  and Phases G and J the same eight documents. Only the draft depth at
+  temperature 0 was tested on prompts held out: on Phase S's 100 it held with
+  one request at a time and was not decided with two and four in flight
+  ([Phase S](phases/s.md#s-the-draft-depth-on-100-prompts-not-used-to-choose-it)), and on
+  Phase V's 100 it held with two and four in flight with thinking on ([Phase
+  V](phases/v.md#v-the-draft-depth-with-two-and-four-requests-in-flight)). Which depth
   was fastest differed by kind of prompt (no test): on Phase M's prompts code
   and maths ran fastest at depth 5 and brainstorming, creative writing and
   general questions at depth 2.
@@ -149,8 +153,8 @@
   a274a3948 or the #33778 build, so Phase G's and Phase J's end-to-end results
   were reached without it. Its description says that before the change prompt
   processing was 9 to 10 % slower with MTP than without, and that the change
-  narrowed the gap. It is in 4897f0762, the build of Phases N, P, Q, R, S and
-  T, which do not compare prompt processing across builds. Issue
+  narrowed the gap. It is in 4897f0762, the build of Phases N, P, Q, R, S, T
+  and V, which do not compare prompt processing across builds. Issue
   [#33673](https://github.com/ggml-org/llama.cpp/issues/33673) reports an
   illegal memory access under CUDA with MTP at depth 2 or more, first with two
   slots active and, in later comments, with one. The llama-server crashes here
@@ -159,23 +163,26 @@
   also with eight slots with MTP at depths 1 and 2 and with four without
   speculation. Phases P and R, at stock clocks on 4897f0762, ran MTP at depth
   2 with two and four slots for 1,600 requests each, and each of Phase S's two
-  runs ran 3,200 requests at depths 2 and 3 with two and four slots. None
-  crashed, which does not show #33673 absent. Issue
+  runs ran 3,200 requests at depths 2 and 3 with two and four slots, and Phase
+  V 6,400 more. None crashed, which does not show #33673 absent. Issue
   [#35474](https://github.com/ggml-org/llama.cpp/issues/35474), opened
   2026-12-22, reports that with MTP on this architecture the request after one
   that generated no tokens, or very few, can abort the server. It was reported
   with Qwen3.8-Flash-Next on a later build, and comments point to pull request
   [#33921](https://github.com/ggml-org/llama.cpp/pull/33921), which is not
   merged, as the fix. It has not been tested here.
-- Thinking off beyond Phases D2, P, R, S and T, and other drafters. The depth
-  chosen holds at temperature 0: for one request at a time with thinking on
-  and the prompts named above and, from Phase R, for thinking off with one
+- Thinking off beyond Phases D2, P, R, S, T and V, and other drafters. The
+  depth chosen holds at temperature 0: for one request at a time with thinking
+  on and the prompts named above and, from Phase R, for thinking off with one
   request in flight and for thinking on with two and four, on Phase H's
   prompts with responses of up to 2,048 tokens. On 100 other prompts it was
   borne out for one request at a time, thinking on and off, and not decided
   with two and four in flight ([Phase
-  S](phases/s.md#s-the-draft-depth-on-100-prompts-not-used-to-choose-it)). On a second
-  host it was borne out on the same 100 prompts, thinking on and off, one
+  S](phases/s.md#s-the-draft-depth-on-100-prompts-not-used-to-choose-it)). On a third set
+  of 100 it was borne out with two and four requests in flight with thinking
+  on, and with thinking off these prompts chose the same depth there ([Phase
+  V](phases/v.md#v-the-draft-depth-with-two-and-four-requests-in-flight)). On a second
+  host it was borne out on Phase S's 100 prompts, thinking on and off, one
   request at a time ([Phase
   T](phases/t.md#t-phase-ss-single-request-conditions-on-a-second-host)). At the file's
   default sampling it was tested with thinking on and one request at a time,
@@ -187,15 +194,17 @@
   P](phases/p.md#p-thinking-off-and-requests-in-flight-on-phase-ns-build)), and on the
   same build and prompts with the old file at depth 1 and the new file at
   depths 1 and 2 (Phase R), and with the new file at depths 1, 2 and 3 on
-  Phase S's prompts. DFlash2 drafters for Qwen4-35B-A3B, which pull request
+  Phase S's prompts; with two and four requests in flight, with the new file
+  at depths 1, 2 and 3 on Phase V's prompts. DFlash2 drafters for
+  Qwen4-35B-A3B, which pull request
   [#33695](https://github.com/ggml-org/llama.cpp/pull/33695) changed upstream
   on 2026-12-16, after every build here, were not tested.
 - Figures of the overclocked phases. The figures of Phases L2, L3, A and B
   were all run with the clock offsets; in Phase A's, "chosen" marks Phase A's
   choice of depth 1, which Phase H replaced with depth 2 for one request at a
-  time with thinking on, and Phase R for thinking off and for two and four
-  requests in flight. The [front page](../README.md)'s three figures show runs at
-  stock clocks.
+  time with thinking on, and Phase R for thinking off one request at a time
+  and for two and four requests in flight with thinking on. The [front
+  page](../README.md)'s three figures show runs at stock clocks.
 - Bare metal beyond Phase T's single-request comparisons. Every other
   measurement ran in a virtual machine (a KVM guest with 12 vCPUs); how the
   host scheduled the vCPUs, and which cores they ran on, was not recorded.

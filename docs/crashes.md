@@ -66,5 +66,8 @@ same build and settings, had no crash in 9,600 requests in either of its two
 runs, 4,800 of each with MTP at depth 1, 2 or 3 in two or four requests in
 flight, and ran no arm with the offsets. Phase T, on Phase S's prompts on a
 second host, with both offsets 0 and the default `-ub`, had no crash in 3,200
-requests and ran no arm with the offsets. On upstream 4897f0762, which prompts
+requests and ran no arm with the offsets. Phase V, on 100 more prompts on the
+same build, with both offsets 0 and the default `-ub`, had no crash in 14,400
+requests, 9,600 of them with MTP at depth 1, 2 or 3 in two or four requests in
+flight, and ran no arm with the offsets. On upstream 4897f0762, which prompts
 were processed in part as 150 to 340 tokens at once was not counted.

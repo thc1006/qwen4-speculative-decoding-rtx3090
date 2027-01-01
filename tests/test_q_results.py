@@ -20,6 +20,7 @@ import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
 import s_results as SRS  # noqa: E402
 import t_results as TR  # noqa: E402
+import v_results as VRS  # noqa: E402
 
 RUN = ROOT / "results" / "q1_20261224_162816"
 REPORT = (ROOT / "analysis" / f"q_report_{RUN.name}.md").read_text(encoding="utf-8")
@@ -64,7 +65,7 @@ class TheHeat(unittest.TestCase):
 
     def test_the_slowdown_counts_are_the_telemetrys(self):
         h = self.heat()
-        self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q R S S".split()))
+        self.assertEqual(sorted(h["runs"]), sorted("A A2 D1 D2 D3 E F G H I J K M N P Q R S S V".split()))
         hw, during, crash, hw_during, qwen36 = {}, {}, {}, 0, 0
         share = arm_below = single_below = 0.0
         share_by_run: dict = {}
@@ -136,7 +137,7 @@ class TheHeat(unittest.TestCase):
 
     def test_the_words_stop_on_other_counts(self):
         h = self.heat()
-        QR.heat_text(h, ("R",), ("S",))  # the counts as they are pass, so each change below is what stops it
+        QR.heat_text(h, ("R", "V"), ("S",))  # the counts as they are pass, so each change below is what stops it
         for change in ({"n_qwen36": 10}, {"hw": {"D2": 1, "E": 2}}, {"during": dict(h["during"], H=1)},
                        {"hw_during": 1}, {"share": 0.2}, {"single_below": 0.06},
                        {"share_by_run": dict(h["share_by_run"], r1_20261227_091754=0.055)},
@@ -146,11 +147,11 @@ class TheHeat(unittest.TestCase):
             with self.subTest(change=list(change)):
                 err = io.StringIO()
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
-                    QR.heat_text(dict(h, **change), ("R",), ("S",))
+                    QR.heat_text(dict(h, **change), ("R", "V"), ("S",))
 
     def test_the_bounds_are_rounded_up(self):
         h = self.heat()
-        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02), ("R",), ("S",))
+        words = QR.heat_text(dict(h, arm_below=0.01401, single_below=0.02), ("R", "V"), ("S",))
         self.assertIn("no more than 1.5 % below that of its other samples, and single ones up to 2.0 % below", words)
 
 
@@ -190,17 +191,19 @@ class TheTexts(unittest.TestCase):
         self.assertIn(results, doc("PREREGISTRATION.md"))
         # the page is the printed section and nothing else
         self.assertEqual(doc("docs/phases/q.md"), self.t["docs/phases/q.md, the Phase Q section"] + "\n")
-        # the bullet is followed by Phases R's, S's and T's, and the row by theirs, which end the index
+        # the bullet is followed by Phases R's, S's, T's and V's, and the row by theirs, which end the index
         found, index = doc("docs/findings.md"), doc("docs/phases/README.md")
-        rt, st, tt = RRS.texts(), SRS.texts(), TR.texts()
+        rt, st, tt, vt = RRS.texts(), SRS.texts(), TR.texts(), VRS.texts()
         self.assertIn(self.t["docs/findings.md, what it found, Phase Q"] + "\n"
                       + rt["docs/findings.md, what it found, Phase R"] + "\n"
                       + st["docs/findings.md, what it found, Phase S"] + "\n"
-                      + tt["docs/findings.md, what it found, Phase T"] + "\n- **MTP changed the generated text", found)
+                      + tt["docs/findings.md, what it found, Phase T"] + "\n"
+                      + vt["docs/findings.md, what it found, Phase V"] + "\n- **MTP changed the generated text", found)
         self.assertTrue(index.endswith("\n" + self.t["docs/phases/README.md, the row of phases, Phase Q"] + "\n"
                                        + rt["docs/phases/README.md, the row of phases, Phase R"] + "\n"
                                        + st["docs/phases/README.md, the row of phases, Phase S"] + "\n"
-                                       + tt["docs/phases/README.md, the row of phases, Phase T"] + "\n"), index[-300:])
+                                       + tt["docs/phases/README.md, the row of phases, Phase T"] + "\n"
+                                       + vt["docs/phases/README.md, the row of phases, Phase V"] + "\n"), index[-300:])
 
     def test_the_script_prints_each_text(self):
         p = subprocess.run([sys.executable, str(ROOT / "analysis" / "q_results.py"), str(RUN.relative_to(ROOT))],
@@ -300,7 +303,7 @@ class TheRefusals(unittest.TestCase):
         with mock.patch.object(QR, "vram_runs", lambda *a: 15):
             self.refused("15 runs read the memory temperature by 2026-12-25, not 16")
         with mock.patch.object(QR, "vram_runs", lambda until=None: 16 if until else 18):
-            self.refused("18 runs read the memory temperature, not 19")
+            self.refused("18 runs read the memory temperature, not 20")
 
     def test_a_memory_temperature_that_failed_another_way(self):
         with tempfile.TemporaryDirectory() as d:
@@ -315,15 +318,15 @@ class TheRefusals(unittest.TestCase):
                     self.assertIn(why, str(e.exception))
 
     def test_the_results_count_the_runs_of_their_date(self):
-        self.assertEqual((QR.vram_runs(QR.DATE), QR.vram_runs()), (16, 19))
+        self.assertEqual((QR.vram_runs(QR.DATE), QR.vram_runs()), (16, 20))
         t = QR.texts(RUN)
         self.assertIn("in each of the 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
         self.assertIn("In all 16 llama-server runs", " ".join(t["PREREGISTRATION.md, the results"].split()))
         readme_part = " ".join(t["docs/limitations.md, not covered: memory temperature"].split())
-        self.assertIn("in all 19 of them", readme_part)
-        self.assertIn("On the first host, in all 19 llama-server runs", readme_part)
+        self.assertIn("in all 20 of them", readme_part)
+        self.assertIn("On the first host, in all 20 llama-server runs", readme_part)
         self.assertIn("On the second host, in Phase T, the software flag stood in 17 of 13,415 samples", readme_part)
-        self.assertIn("and R's.", readme_part)
+        self.assertIn("R's and V's.", readme_part)
 
     def test_a_hardware_flag_on_the_second_host_is_refused(self):
         QR.texts(RUN)  # the heat over the runs, cached, is read from the tree's results

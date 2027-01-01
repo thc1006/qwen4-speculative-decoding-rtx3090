@@ -106,13 +106,15 @@ class TheBlock(unittest.TestCase):
 
     def test_the_memory_peaks_are_the_telemetrys(self):
         peaks = []
-        for run in ("q1_20261224_162816", "j1_20261213_055404", "r1_20261227_091754"):
+        for run in ("q1_20261224_162816", "j1_20261213_055404", "r1_20261227_091754", "v1_20270101_123000"):
             with open(ROOT / "results" / run / "telemetry.csv", encoding="utf-8", newline="") as f:
                 peaks.append(max(int(row[2].split()[0]) for row in list(csv.reader(f, skipinitialspace=True))[1:]
                                  if len(row) >= 10))
         self.assertIn(f"at most {peaks[0]:,} of its 24,123 MiB in Q's run", block())
         self.assertIn(f"and {peaks[1]:,} in J's", block())
-        self.assertIn(f"a context of 65,536, {peaks[2]:,}.", " ".join(block().split()))
+        flight, letter = max((peaks[2], "R"), (peaks[3], "V"))
+        self.assertIn(f"in {letter}'s, with four requests in flight and a context of 65,536, {flight:,}.",
+                      " ".join(block().split()))
 
     def test_its_figures_stand_in_the_phases_own_sections(self):
         # the summary reads each figure from a report; the documents' sections, written by other code or by hand,
@@ -120,6 +122,11 @@ class TheBlock(unittest.TestCase):
         rest, found = outside_the_block(), block()
         for said, there in (("1.51 times as fast as without speculation (R)", "1.5053"),
                             ("1.22 and 1.19 times as fast as without speculation (R)", "1.2229 and 1.1855"),
+                            # V's page: depth 2 over no speculation, two and four in flight, thinking on then off
+                            ("1.22 and 1.18 on prompts not used to choose the depth (V)",
+                             "1.2222 (1.2186 to 1.2258) | 1.1774 (1.1720 to 1.1829)"),
+                            ("1.26 and 1.19, on prompts that chose it (V)",
+                             "1.2645 (1.2577 to 1.2713) | 1.1865 (1.1623 to 1.2112)"),
                             ("6 to 32 % slower than depth 1 (E)", "by 6 to 32 %"),
                             ("MTP at depth 7, 0.88, and at depth 8, 0.84", "0.88 and 0.84"),
                             ("134.13 tok/s against 118.19", "134.13 tok/s against 118.19"),
@@ -131,6 +138,24 @@ class TheBlock(unittest.TestCase):
 
 
 class TheRefusals(unittest.TestCase):
+
+    def test_depth_1_not_shown_slower_with_thinking_off_in_flight(self):
+        path = ROOT / "analysis" / "v_report_v1_20270101_123000.md"
+        row = ("| c2-off | depth 1 over depth 2 | 0.9244 | 0.9218 to 0.9270 | 8 | 7.0 "
+               "| 0.9234 (0.9197 to 0.9271) over 4 "
+               "| depth 1 is shown more than 2 % slower than depth 2 |")
+        doctored = row.replace("| depth 1 is shown more than 2 % slower than depth 2 |", "| not shown |")
+        real = Path.read_text
+
+        def read_text(p, *args, **kwargs):
+            text = real(p, *args, **kwargs)
+            if p != path:
+                return text
+            self.assertEqual(text.count(row), 1)
+            return text.replace(row, doctored)
+        with mock.patch.object(Path, "read_text", read_text), self.assertRaises(SystemExit) as e:
+            S.texts()
+        self.assertIn("depth 1 with thinking off in flight was not shown slower than depth 2", str(e.exception))
 
     def refused(self, why: str, name: str, old: str, new: str):
         real = S.report

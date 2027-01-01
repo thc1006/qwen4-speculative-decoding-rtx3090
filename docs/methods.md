@@ -39,6 +39,7 @@ them from a full clone into
 | R | `66026412e` 12-26 18:13:12 | `9f5d8d2d6` 12-27 04:45:12 | 12-27 09:17:54 | `a9f1aaa6d` 12-27 09:14:45 |
 | S | `548f92397` 12-28 00:28:03 | `4876efa97` 12-28 00:54:33 | 12-28 12:22:42 | `d8a6e1463` 12-28 06:23:06 |
 | T | `bc46edf5d` 12-30 03:19:51 | `349756071` 12-30 05:21:49 | 12-31 14:13:50 | `a5dd5fba9` 12-30 08:37:18 |
+| V | `1053eb826` 01-01 09:38:20 | `1053eb826` 01-01 09:38:20 | 01-01 12:30:00 | `00f04a160` 01-01 12:29:06 |
 
 Phase S's row is its first run, which got no verdicts. The second, which the
 results are from, started 12-29 03:29:51 on `a3c7ddc`, which holds the note on
@@ -48,9 +49,9 @@ Phase A's registration was revised after its pilot and before its run, so a
 change made before a run can still follow what a pilot showed; each addendum,
 revision and erratum in PREREGISTRATION.md carries its date in its heading.
 
-Each of the 20 llama-server runs' manifests records the harness commit it ran
+Each of the 21 llama-server runs' manifests records the harness commit it ran
 from and `dirty: True`. The flag only says that `git status --porcelain`
-printed something, which an untracked file also does. In 20 of the 20, the
+printed something, which an untracked file also does. In 21 of the 21, the
 runner's recorded sha256 is that of `bench/retest_runner.py` at the recorded
 commit (in the record above).
 
@@ -62,8 +63,8 @@ memory (`--load-mode none`; Qwen3.6's file, in Phase N, has none), one slot,
 the prompt cache off (`--no-cache-prompt`) and the K/V cache in q8_0 with a
 context of 16,384 tokens; in Phases G and J the K/V cache was f16 and the
 context 114,688 tokens, in Phase D3 the settings with 4 and 8 requests in
-flight had 4 and 8 slots over 65,536 and 131,072 tokens, and in Phases P, R
-and S those with 2 and 4 had 2 and 4 slots over 32,768 and 65,536 tokens.
+flight had 4 and 8 slots over 65,536 and 131,072 tokens, and in Phases P, R, S
+and V those with 2 and 4 had 2 and 4 slots over 32,768 and 65,536 tokens.
 These are the command lines each arm-run's file records. The requests, from
 `bench/retest_runner.py`, used temperature 0 and seed 42, Phase Q's apart,
 which used the model file's default sampling (temperature 1.0, top_k 20, top_p
@@ -123,7 +124,7 @@ registrations fixed the per-prompt measure for llama-server with one request
 at a time; where the README gives a ratio of two settings' decode rates from
 llama-server by another measure, it says so: weighted by tokens, pooled over
 tokens, per request or per request pair. For Phase P's F1 to F4, the
-comparisons of Phases R and S with two and four requests in flight, and the
+comparisons of Phases R, S and V with two and four requests in flight, and the
 last row of Phase D's table, its figure at one request in flight included, the
 unit is the arm-run: the measure is the server's rate while it was full, and
 the ratio of two settings' rates is averaged over blocks.
@@ -131,16 +132,16 @@ the ratio of two settings' rates is averaged over blocks.
 **Intervals.** An interval of a ratio over prompts comes from two terms: how
 the ratio varies between prompts, read as a sample of prompts like them, and
 how it varies between blocks. The intervals with requests in flight, Phase
-D3's, Phase P's F1 to F4, Phase R's and Phase S's, are over blocks alone, the
-arm-run the unit, and hold for the prompts that ran, in the file's order. In
-each of the 31 comparisons of an MTP depth with no speculation in Phases H, M,
-I and K (each power limit apart), the prompt term was at least 92 % of the
-squared standard error, so "not shown" says the ratio could differ on other
-prompts of the kind, and with the prompts held fixed an interval would be far
-narrower. Each phase corrects its intervals for the comparisons within one
-question (Bonferroni within a family, and Holm's method in Phase Q's family R)
-and not across questions or phases, which is why the levels the README gives
-differ. In Phase Q, no speculation and the five MTP arms at the file's
-temperature, the arms its G, R and D compare, sent seed 42 with every prompt,
-so their blocks repeat the same draws, and those intervals cover timing and
-prompts, not another seed.
+D3's, Phase P's F1 to F4, Phase R's, Phase S's and Phase V's, are over blocks
+alone, the arm-run the unit, and hold for the prompts that ran, in the file's
+order. In each of the 31 comparisons of an MTP depth with no speculation in
+Phases H, M, I and K (each power limit apart), the prompt term was at least
+92 % of the squared standard error, so "not shown" says the ratio could differ
+on other prompts of the kind, and with the prompts held fixed an interval
+would be far narrower. Each phase corrects its intervals for the comparisons
+within one question (Bonferroni within a family, and Holm's method in Phase
+Q's family R) and not across questions or phases, which is why the levels the
+README gives differ. In Phase Q, no speculation and the five MTP arms at the
+file's temperature, the arms its G, R and D compare, sent seed 42 with every
+prompt, so their blocks repeat the same draws, and those intervals cover
+timing and prompts, not another seed.

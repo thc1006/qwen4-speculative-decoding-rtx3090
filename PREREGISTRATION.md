@@ -9953,3 +9953,69 @@ Registered before any Phase V load pilot or run: none had taken place when this 
 - Tests over all the arms, and each new guard with a mutation in `tests/mutate.py` that the suite kills.
 
 **Not in this phase.** Depths above 3; the earlier file; long prompts; numbers in flight other than two and four; one request in flight; sampling other than temperature 0; the power limit; the clock offsets; the quality of the responses, which is not graded.
+
+### Phase V results, 2027-01-01
+
+Run `results/v1_20270101_123000`, on `00f04a1`, after the load pilot
+`results/pilot/vload_20270101_094856` on `954f69c`, an ancestor of it, which
+the driver's control accepted (`v_control_check.txt`). The registration merged
+on GitHub at 12:29:06 on 2027-01-01; the driver started at 12:30:00, wrote
+env.txt at 14:42:48 after its preflight, and `RUN_COMPLETE` at 22:54:11
+(+08:00). Report: `analysis/v_report_v1_20270101_123000.md`
+(`analysis/v_report.py`), as first printed. The host's name is replaced by
+`<host>` in the record files (`HOSTNAME.txt`), and the runner's one file of
+all the records, over GitHub's limit for a file, is left out
+(`ALL_RESULTS.txt`). `analysis/v_results.py` prints this section.
+
+**Before the run.** The power limit was set from 450 to 420 W before the load
+pilot and back to 450 W after the run (`HOST_CHANGES.log`). The host had
+rebooted into kernel 6.12.122 on 2026-12-29; Phase S ran on 6.12.111, with the
+same driver, 610.43.02. The load pilot's kernel.log holds three NVRM
+NV_ERR_NO_MEMORY lines at 12:02:13, as Phase N's first load pilot's did. The
+pilot passed its checks, and the run's kernel log holds no NVRM line.
+
+**Requests and crashes.** 14,400 of 14,400 requests counted, no arm-run was
+run again, no server crashed and the kernel log holds no Xid line. Both
+controls held, thinking on at 1.0004 and thinking off at 0.9965. No response
+with thinking off held reasoning text. With thinking on, 298 of the 7,200
+requests ran to the 2,048-token cap while still reasoning and returned no
+answer: 133 of 3,200 at two in flight and 165 of 4,000 at four.
+
+**Verdicts.** The rule gives depth 2 at all four conditions. With thinking on
+that is the README's depth, borne out at two and at four requests in flight:
+depth 1 was shown more than 2 % slower than depth 2, and depth 2 was shown not
+more than 2 % slower than depth 3; with thinking off these prompts chose depth
+2 at both numbers in flight, and the choice has not been tested on others. At
+four in flight with thinking off depth 3's estimate was higher, 1.2145 against
+1.1865 times no speculation, and depth 2 was not shown to be within 2 % of it
+(depth 2 over depth 3: 0.9770, 0.9640 to 0.9901). All 30 scored predictions
+were correct.
+
+| comparison | thinking on, two in flight | thinking on, four in flight | thinking off, two in flight | thinking off, four in flight |
+|---|---|---|---|---|
+| depth 1 over no speculation | 1.1617 (1.1561 to 1.1674) | 1.1019 (1.0944 to 1.1094) | 1.1689 (1.1638 to 1.1740) | 1.0981 (1.0836 to 1.1129) |
+| depth 2 over no speculation | 1.2222 (1.2186 to 1.2258) | 1.1774 (1.1720 to 1.1829) | 1.2645 (1.2577 to 1.2713) | 1.1865 (1.1623 to 1.2112) |
+| depth 3 over no speculation | 1.1658 (1.1614 to 1.1703) | 1.1764 (1.1676 to 1.1853) | 1.2305 (1.2179 to 1.2431) | 1.2145 (1.1872 to 1.2424) |
+| depth 1 over depth 2 | 0.9505 (0.9474 to 0.9537) | 0.9358 (0.9306 to 0.9411) | 0.9244 (0.9218 to 0.9270) | 0.9255 (0.9123 to 0.9389) |
+| depth 2 over depth 3 | 1.0483 (1.0454 to 1.0513) | 1.0009 (0.9957 to 1.0061) | 1.0277 (1.0196 to 1.0358) | 0.9770 (0.9640 to 0.9901) |
+
+Family E's intervals are two-sided 99.58 %; L's and U's two-sided 97.50 %,
+whose ends are the one-sided 98.75 % bounds. Every comparison used all 8
+sub-blocks. As registered, a collapsed response removes nothing: 16 collapsed,
+10 into repetition and 6 by the acceptance rule (from depth 2, at least 256
+drafted tokens with 95 % or more accepted). Leaving out the sub-blocks of the
+MTP arms that held one, as Phase S did, moves no estimate by more than 0.004
+(described, not judged).
+
+**The window.** `full_load_window`, the registered measure, ends the window at
+the first completion after the last request is sent. In three MTP arm-runs
+another worker finished 6.3 to 8.5 ms before that send, after the last prompt
+had been taken from the queue, so the window ran 3.3 s longer with one worker
+idle, and those arm-runs' rates are 0.15 to 0.28 % lower than they would be
+with the window ended at that earlier completion. Ending it there instead
+moves seven of the twenty ratios in the fourth decimal, by at most 0.0004, and
+the ends of their intervals by at most 0.0012; it changes no verdict, decision
+or prediction score.
+
+**Activity.** `ACTIVITY.txt` records no tool call in the run's measured
+window, no subagent and no SSH login. It found no breach of the activity rule.
