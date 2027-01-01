@@ -82,7 +82,7 @@ class TheDesign(unittest.TestCase):
 
     def test_no_earlier_text_or_record_names_its_seed(self):
         earlier = text("PREREGISTRATION.md").split(V.HEADING + "\n")[0]
-        self.assertIn("## Phase W:", earlier)
+        self.assertIn("## Phase T:", earlier)
         self.assertNotIn(str(V.SEED), earlier)
 
 
