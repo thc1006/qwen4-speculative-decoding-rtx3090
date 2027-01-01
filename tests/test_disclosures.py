@@ -127,13 +127,14 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
                          ["Host and build (host A)", app.split("\n")[0][3:]])
         # the appendix follows Phase P's results, edits nothing above it, and only the sections of Phases Q, R,
-        # S and T follow it
+        # S, T and V follow it
         self.assertEqual(text.count("\n\n" + app + "\n\n## Phase Q: "), 1)
         self.assertEqual(re.findall(r"^## .*$", text[text.index(app) + len(app):], re.M),
                          ["## Phase Q: MTP at the file's default sampling, on Phase N's build",
                           "## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's build",
                           "## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build",
-                         "## Phase T: Phase S's single-request conditions on a second host"])
+                          "## Phase T: Phase S's single-request conditions on a second host",
+                          "## Phase V: draft depth with two and four requests in flight, thinking on and off, on prompts no run has used"])
         self.assertLess(text.index("\n### Phase P results, "), text.index(app))
 
     def test_the_errata_figures_are_their_second_routes(self):
@@ -756,7 +757,7 @@ class TheTreeAsCommitted(unittest.TestCase):
                 if not re.fullmatch(r"r\d*_\d{8}_\d{6}", p.name):
                     (res / p.name).symlink_to(p)
             with mock.patch.object(DS, "RES", res), mock.patch.object(QR, "ROOT", Path(d)), \
-                    mock.patch.object(DS, "PENDING", ("R",)):
+                    mock.patch.object(DS, "PENDING", ("R", *DS.PENDING)):
                 graded, heat, vram = DS.graded_runs(), DS.heat.__wrapped__(), QR.vram_runs.__wrapped__()
                 run = res / "r1_20000101_000000"
                 (run / "sq1").mkdir(parents=True)

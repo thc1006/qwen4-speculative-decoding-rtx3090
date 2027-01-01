@@ -14,6 +14,7 @@ environment the runner gives its server against the one Phase F registers.
     python3 bench/d_argv_check.py --q1 ARM[,ARM...]
     python3 bench/d_argv_check.py --r1 ARM[,ARM...]
     python3 bench/d_argv_check.py --s1 ARM[,ARM...]
+    python3 bench/d_argv_check.py --v1 ARM[,ARM...]
 
 With --g1-ctx (Phase G, run g1 and its load pilot) the argv required is the
 report's with `-c N -ctk f16 -ctv f16` in place of `-c 16384 -ctk q8_0 -ctv
@@ -119,6 +120,11 @@ depth-2 arm's with `--spec-draft-n-max` 1 or 3. `-m` must be the new file, at th
 path bench/s_plan.py reads from the registration; the binary the build's server,
 every flag one the build's `llama-server --help` lists, and the server's
 environment beyond the runner's own empty.
+
+With --v1 (Phase V, run v1 and its load pilot) the same as --s1 under
+BENCH_V_RUN=on: the arms analysis/v_predictions.py's twenty, the flags those
+Phase V's section states (`registered_v_argv`), and `-m` the new file at
+bench/v_plan.py's path.
 
 Run by bench/run_d.sh with its own environment, so the runner reads exactly
 the settings the run will use; nothing is started. A difference here would
@@ -263,6 +269,25 @@ def registered_s_argv(NP, PP, S, text: str) -> dict:
         out[S.arm(0, c)] = p[S.arm(0, c)]
         for d in S.DEPTHS:
             out[S.arm(d, c)] = NP.depth_argv(p[S.arm(2, c)], d)
+    return out
+
+
+def registered_v_argv(NP, PP, V, text: str) -> dict:
+    """{arm: its flags after the binary, without -m, --host and --port} for Phase V's twenty arms: at two and at
+    four in flight the baseline and the depth-2 arm are Phase P's arms by name (`registered_p_argv`), depths 1 and
+    3 run the depth-2 arm's with `--spec-draft-n-max` 1 or 3, a -think0 arm runs its thinking-on arm's, since its
+    requests alone turn thinking off, and each of the control's names the baseline's at four (Phase V's section,
+    "The build, the file and the server" and "The control")."""
+    p = registered_p_argv(NP, PP, text)
+    out = {}
+    for c in V.CONDITIONS:
+        two = p[PP.arm(True, V.LEVEL[c])]
+        out[V.arm(0, c)] = list(p[PP.arm(False, V.LEVEL[c])])
+        for d in V.DEPTHS:
+            out[V.arm(d, c)] = NP.depth_argv(two, d)
+    for c in V.AA_CONDITIONS:
+        for k in (1, 2):
+            out[V.aa_arm(c, k)] = list(p[PP.arm(False, V.AA_LEVEL)])
     return out
 
 
@@ -497,7 +522,8 @@ def main_r1(arms: list[str]) -> int:
     return 1 if bad else 0
 
 
-def main_s1(arms: list[str]) -> int:
+def main_s1(arms: list[str], v: bool = False) -> int:
+    """--s1, or with `v` --v1."""
     runner = _load(ROOT / "bench" / "retest_runner.py", "retest_runner")
     sys.path.insert(0, str(ROOT / "analysis"))
     sys.path.insert(0, str(ROOT / "bench"))
@@ -505,21 +531,28 @@ def main_s1(arms: list[str]) -> int:
     import n_builds as NB  # noqa: E402
     import n_predictions as NP  # noqa: E402
     import p_predictions as PP  # noqa: E402
-    import s_plan as SPL  # noqa: E402
-    import s_predictions as S  # noqa: E402
-    if sorted(arms) != sorted(S.ARMS):
-        print(f"--s1 checks Phase S's sixteen arms {list(S.ARMS)}, not {arms}")
+    if v:
+        import v_plan as SPL  # noqa: E402
+        import v_predictions as S  # noqa: E402
+        mode, phase, words, names = "--v1", "V", "twenty", S.ARMS + S.AA_ARMS
+    else:
+        import s_plan as SPL  # noqa: E402
+        import s_predictions as S  # noqa: E402
+        mode, phase, words, names = "--s1", "S", "sixteen", S.ARMS
+    if sorted(arms) != sorted(names):
+        print(f"{mode} checks Phase {phase}'s {words} arms {list(names)}, not {arms}")
         return 1
     if not (runner.S_RUN and runner.P_RUN and runner.N_BUILD and runner.STREAM and runner.PROMPT_SET_NAME == "h100"
-            and runner.MODEL_SUFFIX == NP.SUFFIX4 and not runner.MODEL2_SUFFIX and runner.BIN_SUFFIX == NB.SUFFIX):
-        print(f"--s1 checks Phase S's environment: BENCH_S_RUN=on, BENCH_P_RUN=on, BENCH_N_BUILD=on, "
-              f"BENCH_PROMPTS=h100, BENCH_STREAM=on, BENCH_BIN_SUFFIX={NB.SUFFIX}, BENCH_MODEL_SUFFIX={NP.SUFFIX4} "
-              f"and no second model")
+            and runner.MODEL_SUFFIX == NP.SUFFIX4 and not runner.MODEL2_SUFFIX and runner.BIN_SUFFIX == NB.SUFFIX
+            and runner.V_RUN == v):
+        print(f"{mode} checks Phase {phase}'s environment: {'BENCH_V_RUN=on, ' if v else ''}BENCH_S_RUN=on, "
+              f"BENCH_P_RUN=on, BENCH_N_BUILD=on, BENCH_PROMPTS=h100, BENCH_STREAM=on, BENCH_BIN_SUFFIX={NB.SUFFIX}, "
+              f"BENCH_MODEL_SUFFIX={NP.SUFFIX4} and no second model{'' if v else ', without BENCH_V_RUN'}")
         return 1
     try:
         build = NB.read_record(runner.H_RECORD_SHA or None)
         text = (ROOT / NP.PREREG).read_text(encoding="utf-8")
-        registered = registered_s_argv(NP, PP, S, text)
+        registered = (registered_v_argv if v else registered_s_argv)(NP, PP, S, text)
         want_file = str(ROOT / SPL.model_path(text))
     except (NB.RecordError, SPL.Refused, ValueError) as e:
         print(f"refused: {e}")
@@ -546,8 +579,8 @@ def main_s1(arms: list[str]) -> int:
             k += 1
         if registered[arm] != flags:
             bad += 1
-            print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase S's section states\n  "
-                  f"{registered[arm]}")
+            print(f"{arm}: the runner would start, after its binary,\n  {flags}\nand Phase {phase}'s section states"
+                  f"\n  {registered[arm]}")
         named = [x for x in got[i:] if re.fullmatch(r"--?[A-Za-z][A-Za-z0-9-]*", x)]
         for p in NB.flag_problems(build, named):
             bad += 1
@@ -555,7 +588,8 @@ def main_s1(arms: list[str]) -> int:
         extra = runner.arm_env_of(arm)
         if extra:
             bad += 1
-            print(f"{arm}: its server would get {extra} beyond the runner's environment, and Phase S's get nothing")
+            print(f"{arm}: its server would get {extra} beyond the runner's environment, and Phase {phase}'s get "
+                  f"nothing")
     if runner.PORT != D.PORT:
         bad += 1
         print(f"the runner's port is {runner.PORT}, the report's {D.PORT}")
@@ -757,6 +791,10 @@ if __name__ == "__main__":
         if len(args) != 2:
             sys.exit("usage: python3 bench/d_argv_check.py --s1 ARM[,ARM...]")
         sys.exit(main_s1([a for a in args[1].split(",") if a]))
+    if args[:1] == ["--v1"]:
+        if len(args) != 2:
+            sys.exit("usage: python3 bench/d_argv_check.py --v1 ARM[,ARM...]")
+        sys.exit(main_s1([a for a in args[1].split(",") if a], v=True))
     if args[:1] == ["--j1"]:
         if len(args) < 2 or args[1] not in J_CTXS:
             sys.exit(f"--j1 takes one of {', '.join(J_CTXS)}")

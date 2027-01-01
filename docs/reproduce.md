@@ -76,6 +76,7 @@ tree.
 | [`s_predictions_output.md`](../analysis/s_predictions_output.md) | `python3 analysis/s_predictions.py` |
 | [`t_predictions_output.md`](../analysis/t_predictions_output.md) | `python3 analysis/t_predictions.py` |
 | [`t_report_t1_20261231_141350.md`](../analysis/t_report_t1_20261231_141350.md) | `python3 analysis/t_report.py results/t1_20261231_141350` |
+| [`v_predictions_output.md`](../analysis/v_predictions_output.md) | `python3 analysis/v_predictions.py` |
 
 Phases G and J read prompt files that `bench/g_prompts.py` builds into
 `bench/g_build`, which git does not track, from four books, llama.cpp source
