@@ -544,7 +544,7 @@ T_RUN = "t1_20261231_141350"  # Phase T's run, on the second host
 # registered, and its report not yet in: a phase's runs enter these statements with its report, when its letter
 # leaves here for RUN_OF. A run of theirs committed before then, a stopped one committed with its cause and run
 # again, changes none of them
-PENDING = ()
+PENDING = ("V",)
 
 
 def pending(run: str) -> bool:
@@ -1817,6 +1817,7 @@ REPORTS = [
     ("analysis/s_predictions_output.md", "analysis/s_predictions.py"),
     ("analysis/t_predictions_output.md", "analysis/t_predictions.py"),
     ("analysis/t_report_t1_20261231_141350.md", "analysis/t_report.py results/t1_20261231_141350"),
+    ("analysis/v_predictions_output.md", "analysis/v_predictions.py"),
 ]
 
 
