@@ -157,9 +157,11 @@ class TheCheck(Case):
         f = k.repo / "PREREGISTRATION.md"
         reg = f.read_text()
         head = reg.index("## Phase S:")
-        new, count = re.subn(r"UD-IQ4_XS-mtp1207/", "UD-IQ4_XS-other/", reg[head:])
+        end = reg.find("\n## ", head + 1)          # Phase S's section alone; later ones name the file too
+        end = len(reg) if end < 0 else end
+        new, count = re.subn(r"UD-IQ4_XS-mtp1207/", "UD-IQ4_XS-other/", reg[head:end])
         self.assertEqual(count, 1)
-        f.write_text(reg[:head] + new)
+        f.write_text(reg[:head] + new + reg[end:])
         p = check(k, "--s1", ",".join(ARMS))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("refused: REFUSED: Phase S's section names the model file", p.stdout, p.stdout + p.stderr)
