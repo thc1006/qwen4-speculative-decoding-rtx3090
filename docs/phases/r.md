@@ -45,9 +45,11 @@ different text. The card held at most 21,391 MiB, with four in flight and a
 context of 65,536.
 
 These settings are for temperature 0, prompts of Phase H's kind and responses
-of up to 2,048 tokens. Numbers in flight other than one, two and four, and
-thinking off with more than one request in flight, were not measured, and no
-setting is recommended for them.
+of up to 2,048 tokens. Numbers in flight other than one, two and four were not
+measured, and no setting is recommended for them. Thinking off with more than
+one request in flight was not measured in this phase; [Phase
+V](v.md#v-the-draft-depth-with-two-and-four-requests-in-flight) ran it on other
+prompts.
 
 [Verdicts and caveats](../../PREREGISTRATION.md#phase-r-results-2026-12-27),
 [report](../../analysis/r_report_r1_20261227_091754.md), [raw

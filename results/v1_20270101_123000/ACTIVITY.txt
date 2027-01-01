@@ -1,0 +1,30 @@
+The reading of the activity rule for this run (Phase V, by Phase R's "Activity during the run"), made on
+2027-01-01 after the run ended and before analysis/v_report.py printed any report of it. No result file of the
+run had been opened. Read: the transcripts of every agent session on the host, subagents included
+(analysis/session_activity.py's reading, and a second count of its tool calls), the journal
+(analysis/host_journal.py's functions, and every record of the window), and the driver's HOST_ACTIVITY.txt,
+ps_start.txt and ps_end.txt. Times are UTC+8.
+
+The rule's window: env.txt's date, 2027-01-01T14:42:48, to RUN_COMPLETE, 2027-01-01T22:54:11.
+
+Tool calls in the window: 0. No transcript has any entry in the window, and the operator sent no message. No
+subagent ran. Background tasks running in the window: 1, the one that started the run; ps_start.txt and
+ps_end.txt show one child of the agent's process, the shell that started it. No breach of the activity rule was
+found.
+
+What stopped the run: nothing. It ran to RUN_COMPLETE; the chain's log gives v1 rc=0.
+
+Before the window, from the launch (12:29:56) to env.txt's date: no tool call.
+
+Listed with the results, from the journal in the window:
+- SSH logins: none, in the window or in the preflight before it.
+- System jobs: systemd-tmpfiles-clean.service 22:53:57.
+- sudo: 289 commands, all by the operator's account: 288 of the runner's VRAM temperature reading and 1 of
+  journalctl, which the driver runs.
+- No cron command, no user service start, no VS Code Server check, download or extension host, and no apt
+  transaction; the chain had stopped the apt timers for the run.
+- No failed login, out-of-memory kill, NVRM or Xid line, segmentation fault, suspend or thermal message, and no
+  journal record of priority err or above.
+
+HOST_ACTIVITY.txt, the driver's own reading at the end of the run: no waiting, following or looping process
+outside the driver's tree.

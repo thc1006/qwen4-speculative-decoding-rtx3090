@@ -29,6 +29,7 @@ REPORTS = {
     "q": "analysis/q_report_q1_20261224_162816.md",
     "r": "analysis/r_report_r1_20261227_091754.md",
     "s": "analysis/s_report_s1_20261229_032951.md",
+    "v": "analysis/v_report_v1_20270101_123000.md",
 }
 NUM = r"([0-9]+\.[0-9]+)"
 
@@ -63,14 +64,14 @@ def r_row(cond: str) -> list:
         + one("r", r"^### Family E: each MTP arm over no speculation at its condition, ([0-9.]+) % two-sided")
 
 
-def s_row(cond: str) -> list:
-    """Phase S's family E: depth 2 over no speculation at a condition on its own 100 prompts, a judged row."""
-    text = read_report("s")
+def s_row(cond: str, key: str = "s") -> list:
+    """Phase S's or V's family E: depth 2 over no speculation at a condition on its own 100 prompts, a judged row."""
+    text = read_report(key)
     start = text.index("\n### Family E:")
     table = text[start:text.index("\n### ", start + 1)]
-    return one("s", rf"^\| {cond} \| depth 2 over no speculation \| {NUM} \| {NUM} to {NUM} \| [^|]*\| [^|]*\| [^|]*\| "
+    return one(key, rf"^\| {cond} \| depth 2 over no speculation \| {NUM} \| {NUM} to {NUM} \| [^|]*\| [^|]*\| [^|]*\| "
                     r"faster, by more than 1 % \|$", table) \
-        + one("s", r"^### Family E: each depth over no speculation at its condition, ([0-9.]+) % two-sided")
+        + one(key, r"^### Family E: each depth over no speculation at its condition, ([0-9.]+) % two-sided")
 
 
 # the report's kinds of prompt, and the names the numbers page gives them
@@ -101,6 +102,8 @@ def read() -> dict:
         d[cond] = r_row(cond)
     for key, cond in (("son", "on"), ("soff", "off"), ("s4", "c4")):
         d[key] = s_row(cond)
+    for key, cond in (("v2", "c2"), ("v4", "c4"), ("voff2", "c2-off"), ("voff4", "c4-off")):
+        d[key] = s_row(cond, "v")
     # with two in flight Phase S kept too few sub-blocks to judge depth 2, so it has no row
     one("s", r"^\| c2 \| depth 2 over no speculation \|.*\| not judged: 2 sub-blocks counted for both arms, fewer than "
              r"(4) \|$")
@@ -242,13 +245,20 @@ HEAD_ROWS = [  # a group's title, or a row of it: label, key of read(), phase
     ("two in flight", "c2", "R"),
     ("four in flight", "c4", "R"),
     ("four in flight, other prompts", "s4", "S"),
+    ("two in flight, a third set of prompts", "v2", "V"),
+    ("four in flight, a third set of prompts", "v4", "V"),
+    ("Requests in flight, server full, thinking off", None, None),
+    ("two in flight, a third set of prompts", "voff2", "V"),
+    ("four in flight, a third set of prompts", "voff4", "V"),
 ]
 # the first figure's rows: a condition and the setups of HEAD_ROWS it gathers. A setup measured in more than
 # one phase is drawn once, by the run HEAD_ROWS names
 CONDITIONS = (("One request at a time, thinking on", ("m", "q", "i", "t2", "j65", "j113", "son")),
               ("One request at a time, thinking off", ("off", "soff")),
-              ("2 requests at once, thinking on", ("c2",)),
-              ("4 requests at once, thinking on", ("c4", "s4")))
+              ("2 requests at once, thinking on", ("c2", "v2")),
+              ("4 requests at once, thinking on", ("c4", "s4", "v4")),
+              ("2 requests at once, thinking off", ("voff2",)),
+              ("4 requests at once, thinking off", ("voff4",)))
 
 
 def span(d: dict, keys) -> str:
@@ -260,18 +270,18 @@ def headline(d: dict, narrow: bool) -> tuple:
     claim(sorted(k for _, keys in CONDITIONS for k in keys) == sorted(k for _, k, _ in HEAD_ROWS if k),
           "every row is in one condition")
     single = [d[k][0] for _, keys in CONDITIONS[:2] for k in keys]
-    crowd = [d[k][0] for k in ("c2", "c4", "s4")]
+    crowd = [d[k][0] for _, keys in CONDITIONS[2:] for k in keys]
     claim(1.40 <= min(single) and max(single) < 1.55, "1.4 to 1.5 times as fast with one request at a time")
-    claim(1.15 <= min(crowd) and max(crowd) < 1.25, "about 1.2 times with requests at once")
+    claim(1.15 <= min(crowd) < 1.25 <= max(crowd) < 1.35, "1.2 to 1.3 times with requests at once")
     s = Svg(360 if narrow else 838)
     if narrow:
         y = s.lines(8, 24, ["With MTP, Qwen4 decoded", "1.4 to 1.5 times as fast"], 17, bold=True, leading=1.35)
-        y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 at once,", "about 1.2 times. MTP at draft depth 2",
+        y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 at once,", "1.2 to 1.3 times. MTP at draft depth 2",
                                "against no speculation, on an RTX 3090", "at stock clocks and 420 W."], 13, "mut")
         x0, x1, step = 16.0, 336.0, 8.0
     else:
         y = s.lines(8, 26, ["With MTP, Qwen4 decoded 1.4 to 1.5 times as fast"], 20, bold=True)
-        y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 requests at once, about 1.2 times.",
+        y = s.lines(8, y + 2, ["One request at a time; with 2 or 4 requests at once, 1.2 to 1.3 times.",
                                "MTP at draft depth 2 against no speculation, on an RTX 3090 at stock clocks and 420 W."],
                     13.5, "mut")
         x0, x1, step = 330.0, 700.0, 7.0
@@ -460,7 +470,8 @@ def tables(d: dict) -> str:
         out.append(f"| {group} | {label} | {phase} | {v:.4f} | {lo:.4f} to {hi:.4f} | {level:g} % |")
     out += ["", "Phase J compares each prompt over as many tokens as the shortest response to it had.",
             "Phase S's other prompts are 100 that were not used to choose the depth; with two in flight it did not judge depth 2.",
-            "", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjrs") + ".", "",
+            "Phase V's are a third set of 100; with thinking off they are the prompts that chose the depth.",
+            "", "Sources: " + ", ".join(f"[`{REPORTS[k]}`](../../{REPORTS[k]})" for k in "mqipjrsv") + ".", "",
             "## Figure 2: draft depth (Phase M)", "",
             "| MTP layer | depth | ratio | 99 % interval |", "|---|---|---|---|"]
     for name, text in (("new", "2026-12-07"), ("old", "older")):

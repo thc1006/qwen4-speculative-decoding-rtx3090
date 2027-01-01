@@ -304,7 +304,7 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
     # the results subsection is dated: it counts the runs that existed at its date; the README counts them all
     then, nruns = vram_runs(DATE), vram_runs()
     need(then == 16, f"{then} runs read the memory temperature by {DATE}, not 16")
-    need(nruns == 19, f"{nruns} runs read the memory temperature, not 19")
+    need(nruns == 20, f"{nruns} runs read the memory temperature, not 20")
     need(m["vram"] == ("128", "128") and m["limits"] == ("128", "128") and a["sudo"] == "128",
          "the run's snapshots")
     g, rr, d = f["g"], f["r"], f["d"]
@@ -558,7 +558,7 @@ def texts(run: Path, rep: str | None = None, more_text: str | None = None) -> di
         f"stays (one request at a time, thinking on, prompts of Phase H's kind): no other arm shown more than 2 % "
         f"faster; probabilistic drafts {d['D1'][0]} times as fast as greedy "
         f"at depth 2 and {d['D2'][0]} at depth 3. |")
-    now = heat_text(DS.heat(), ("R",), ("S",))
+    now = heat_text(DS.heat(), ("R", "V"), ("S",))
     need(now.startswith("In all "), "the heat text's opening")
     now = "On the first host, in all " + now[len("In all "):]
     # Phase T's host sampled with NVML, its reasons bits being nvidia-smi's clocks_event_reasons

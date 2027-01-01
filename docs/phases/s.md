@@ -64,7 +64,9 @@ here is the one rerun the registration allows, with the same seed.
 No setting changes. These figures are for temperature 0 and prompts chosen by
 Phase H's rule. Depths above 3, the older MTP layer, long prompts, other
 numbers in flight, and thinking off with more than one request in flight were
-not run.
+not run. [Phase V](v.md#v-the-draft-depth-with-two-and-four-requests-in-flight)
+later ran two and four requests in flight, with thinking on and off, on other
+prompts.
 
 [Verdicts and caveats](../../PREREGISTRATION.md#phase-s-results-2026-12-29),
 [report](../../analysis/s_report_s1_20261229_032951.md), [raw

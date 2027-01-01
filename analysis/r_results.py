@@ -299,8 +299,9 @@ def texts() -> dict[str, str]:
             f"most {f['peak']:,} MiB, with four in flight and a context of 65,536."),
         para(
             "These settings are for temperature 0, prompts of Phase H's kind and responses of up to 2,048 tokens.",
-            "Numbers in flight other than one, two and four, and thinking off with more than one request in flight,",
-            "were not measured, and no setting is recommended for them."),
+            "Numbers in flight other than one, two and four were not measured, and no setting is recommended for",
+            "them. Thinking off with more than one request in flight was not measured in this phase;",
+            "[Phase V](#v-the-draft-depth-with-two-and-four-requests-in-flight) ran it on other prompts."),
         para(
             f"[Verdicts and caveats](PREREGISTRATION.md#phase-r-results-{DATE}),",
             f"[report](analysis/r_report_{RUN.name}.md), [raw data](results/{RUN.name}), [load",

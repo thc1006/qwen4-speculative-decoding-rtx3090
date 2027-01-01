@@ -381,7 +381,9 @@ def texts() -> dict[str, str]:
         para(
             "No setting changes. These figures are for temperature 0 and prompts chosen by Phase H's rule. Depths",
             "above 3, the older MTP layer, long prompts, other numbers in flight, and thinking off with more than one",
-            "request in flight were not run."),
+            "request in flight were not run.",
+            "[Phase V](#v-the-draft-depth-with-two-and-four-requests-in-flight) later ran two and four requests in",
+            "flight, with thinking on and off, on other prompts."),
         para(
             f"[Verdicts and caveats](PREREGISTRATION.md#phase-s-results-{DATE}),",
             f"[report](analysis/s_report_{RUN.name}.md), [raw data](results/{RUN.name}), [the first",
