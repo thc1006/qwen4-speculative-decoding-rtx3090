@@ -45,6 +45,8 @@ PILOT_PREFIX, RUN_PREFIX = "wload_", "w1_"
 STAMP = re.compile(r"\d{8}_\d{6}")
 LOAD_WAIT_S = 300                   # a chained block starts as the one before ends, its load average still high
 RESTORE_TIMER = "qwen4w-restore.timer"
+RESTORE_AFTER, RESTORE_AFTER_S = "8h", 8 * 3600     # its --on-active, as bench/W_HARNESS.md sets it
+BLOCK_S = 3600                      # more than a block takes; the timer must not fire before the blocks left end
 
 
 def unit_of(block: int | None) -> str:
@@ -85,6 +87,13 @@ def earlier_blocks(session: Path, g: int) -> list[str]:
             if not (session / f"b{i:02d}" / "BLOCK_COMPLETE").is_file()]
 
 
+def other_rounds(session: Path, g: int) -> list[str]:
+    """Why this block may not go into this session's directory: it holds another round's block."""
+    n = len(W.CLOCKS)
+    return [f"{d.name} of this session is another round's block" for d in sorted(session.glob("b[0-9][0-9]"))
+            if int(d.name[1:]) // n != g // n]
+
+
 def settle(record, limit_s: float = LOAD_WAIT_S, every_s: float = 10) -> None:
     """Wait, at most limit_s, for the load average to fall below the preflight's limit before it reads it."""
     start = time.monotonic()
@@ -93,28 +102,47 @@ def settle(record, limit_s: float = LOAD_WAIT_S, every_s: float = 10) -> None:
     record(f"waited {time.monotonic() - start:.0f} s for the load average")
 
 
-def unit_problems(unit: str) -> list[str]:
-    """The timer that restores the card whatever the units do must be set, and no other unit of this phase running."""
+def unit_problems(block: int | None) -> list[str]:
+    """The timer that restores the card whatever the units do must be set and outlast the blocks left, no other unit
+    of this phase may be running, and the unit that starts when this block succeeds must be loaded."""
     def said(*args: str) -> str:
         return subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=20).stdout
 
+    unit, n = unit_of(block), len(W.CLOCKS)
+    need = BLOCK_S * (1 if block is None else n - block % n)
     out = []
     state = said("is-active", RESTORE_TIMER).strip()
     if state != "active":
         out.append(f"{RESTORE_TIMER} is {state or 'not there'}: the timer that restores the card is not set")
+    else:
+        shown = dict(x.split("=", 1) for x in said("show", RESTORE_TIMER, "-p", "TimersMonotonic", "-p",
+                                                    "ActiveEnterTimestampMonotonic").splitlines() if "=" in x)
+        timers, since = shown.get("TimersMonotonic", ""), shown.get("ActiveEnterTimestampMonotonic", "")
+        if f"OnActiveUSec={RESTORE_AFTER} " not in timers or not since.isdigit():
+            out.append(f"{RESTORE_TIMER} is not set for {RESTORE_AFTER}: {timers or 'no timer read'}")
+        else:
+            left = int(since) / 1e6 + RESTORE_AFTER_S - time.monotonic()
+            if left < need:
+                out.append(f"{RESTORE_TIMER} fires in {left / 3600:.1f} h, before the {need / 3600:.0f} h the "
+                           f"blocks left may take")
     listed = said("list-units", "--no-legend", "--plain", "--state=active,activating", "qwen4w-*.service")
     others = sorted(x.split()[0] for x in listed.splitlines() if x.split() and x.split()[0] != unit)
     if others:
         out.append(f"another unit of this phase is running: {', '.join(others)}")
+    if block is not None and (block + 1) % n:
+        nxt = unit_of(block + 1)
+        load = said("show", nxt, "-p", "LoadState", "--value").strip()
+        if load != "loaded":
+            out.append(f"{nxt}, which starts when this block succeeds, is {load or 'not there'}")
     return out
 
 
-def preflight(env: dict[str, str], build: dict, record, unit: str) -> dict:
+def preflight(env: dict[str, str], build: dict, record, block: int | None) -> dict:
     """Phase T's preflight with this phase's registration, stop file, build record and prompts, the restore timer and
     a wait for the load the block before left."""
     settle(record)
     bad = t_run.host_checks(record)
-    bad += unit_problems(unit)
+    bad += unit_problems(block)
     if Path(W.STOP_FILE).exists():
         bad.append(f"a file at {W.STOP_FILE}")
     card = t_watch.Card()
@@ -171,7 +199,8 @@ def pilot_passed(pilot_dir: Path, head: str, record) -> float:
     why = G.pilot_commit_problems(commit, head, ROOT) + pilot_history()
     if why:
         raise Stop("the load pilot does not let this run go: " + "; ".join(why))
-    median = w_watch.cpu_median(pilot_dir / "watch.jsonl", W.REF)
+    # to the three decimals env.txt records, so the watcher, the block's check and the report judge by one number
+    median = round(w_watch.cpu_median(pilot_dir / "watch.jsonl", W.REF), 3)
     record(f"positive control: pass {pilot_dir.name} pilot commit {commit} run commit {head}")
     record(f"other processes' cores, median of the pilot's windows: {median:.3f}")
     return median
@@ -239,7 +268,8 @@ def main(argv: list[str]) -> int:
     else:
         session = ROOT / "results" / (RUN_PREFIX + a.session)
         out = session / f"b{a.block:02d}"
-        why = ([f"{out} exists"] if out.exists() else []) + earlier_blocks(session, a.block)
+        why = (([f"{out} exists"] if out.exists() else []) + other_rounds(session, a.block)
+               + earlier_blocks(session, a.block))
     if why:
         print("REFUSED: " + "; ".join(why), file=sys.stderr)
         return 2
@@ -275,12 +305,11 @@ def main(argv: list[str]) -> int:
             text = "KERNEL LOG UNAVAILABLE\n"
         (out / "kernel.log").write_text(text, encoding="utf-8")
     try:
-        unit = unit_of(None if a.pilot else a.block)
-        cg = own_cgroup(unit)
+        cg = own_cgroup(unit_of(a.block))
         build = NB.read_record(W.BUILD_RECORD_SHA, ROOT, rel=W.BUILD_RECORD)
         base = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ")}
         env = runner_env(a.pilot, base, build["server"])
-        facts = preflight(env, build, record, unit)
+        facts = preflight(env, build, record, a.block)
         median = None if a.pilot else pilot_passed(a.pilot_dir.resolve(), facts["head"], record)
         record(f"pilot: {'load-w1' if a.pilot else '0'}  run: w1  seed: {W.SEED}")
         record(f"block: {'pilot' if a.pilot else a.block}  clocks: {W.clock_text(clock)}")
@@ -317,7 +346,9 @@ def main(argv: list[str]) -> int:
             why = w_report.block_gate(out, median, ended)
             if why:
                 raise Stop("the block would not count: " + "; ".join(why[:5]))
-        (out / "BLOCK_COMPLETE").write_text(now() + "\n", encoding="utf-8")
+        # the time the watcher stopped, which is where the report ends the block
+        (out / "BLOCK_COMPLETE").write_text(dt.datetime.fromtimestamp(ended).astimezone().isoformat(timespec="seconds")
+                                            + "\n", encoding="utf-8")
         print(f"done: {out}", flush=True)
         return 0
     except Stop as e:

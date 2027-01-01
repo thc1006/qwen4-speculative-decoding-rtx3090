@@ -49,12 +49,11 @@ unit files are removed and systemd reloaded.
 
 ## Steps
 
-The restore timer, set before the pilot and before each session, restores the card whatever the units do; the driver
-refuses to start without it:
+The restore timer, set before the pilot and before each session, restores the card whatever the units do. The driver
+refuses to start without it, or when less of its 8 hours is left than the blocks still to run may take. The command is
+one line; a line break inside the quotes would split it:
 
-    systemd-run --on-active=8h --unit=qwen4w-restore /bin/sh -c '/usr/bin/nvidia-smi -rgc; /usr/bin/nvidia-smi -rmc;
-    /usr/bin/systemctl try-restart nvidia-overclock.service; if [ -e /run/qwen4w.timers ]; then /usr/bin/xargs -r
-    /usr/bin/systemctl start < /run/qwen4w.timers; /usr/bin/rm -f /run/qwen4w.timers; fi'
+    systemd-run --on-active=8h --unit=qwen4w-restore /bin/sh -c '/usr/bin/nvidia-smi -rgc; /usr/bin/nvidia-smi -rmc; /usr/bin/systemctl try-restart nvidia-overclock.service; if [ -e /run/qwen4w.timers ]; then /usr/bin/xargs -r /usr/bin/systemctl start < /run/qwen4w.timers; /usr/bin/rm -f /run/qwen4w.timers; fi'
 
 1. Copy the repository to the second host at the registration's commit. Check that the two splits have their
    registered sha256, that `results/pilot/` there holds no pilot of a rehearsal and no earlier `/run/qwen4w.log` is
@@ -69,8 +68,8 @@ refuses to start without it:
    `python3 bench/w_control.py results/pilot/wload_<stamp>`, and for a failed one write `CAUSE.txt` and copy it into
    that pilot's directory on the second host too. Stop `qwen4w-restore.timer` and remove the unit.
 4. Each session, round 1 to 4: set the restore timer; `python3 bench/w_units.py --account NAME --round R --session
-   YYYYmmdd_HHMMSS --pilot-dir <dir> --out DIR`, where `<dir>` is the pilot's absolute path on the second host; copy,
-   reload, start the first unit. No connection to the host for 3 hours. Then bring the session and `/run/qwen4w.log`
+   "$(date +%Y%m%d_%H%M%S)" --pilot-dir <dir> --out DIR`, where `<dir>` is the pilot's absolute path on the second
+   host; copy, reload, start the first unit. No connection to the host for 4 hours. Then bring the session and `/run/qwen4w.log`
    back, stop `qwen4w-restore.timer`, remove the units, and check the boot service, the clocks, the power limit and
    the timers are as step 1 found them.
 5. On this study's host, first keep an untouched copy of what came back outside the repository until the report is
@@ -79,7 +78,7 @@ refuses to start without it:
    `python3 bench/t_scrub.py results/pilot/wload_* results/w1_* --words FILE`, every pilot and session, failed ones
    among them; FILE as in Phase T. Then `python3 analysis/w_report.py results/w1_*`.
 6. After the last session, remove everything under `/var/tmp/qwen4w/`, `/run/qwen4w.log` and the stop file if anyone
-   made it.
+   made it, and `systemctl reset-failed 'qwen4w-*'`, which clears a stopped block's unit left as failed.
 
 A refusal before the first server writes no directory; `/run/qwen4w.log` holds what the checks read.
 

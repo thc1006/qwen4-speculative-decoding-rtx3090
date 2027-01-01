@@ -3,6 +3,8 @@ bench/w_prompts.py, analysis/w_predictions.py)."""
 from __future__ import annotations
 
 import collections
+import datetime as dt
+import hashlib
 import re
 import signal
 import subprocess
@@ -15,6 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
+import s_plan  # noqa: E402
 import t_predictions as T  # noqa: E402
 import t_run  # noqa: E402
 import w_control  # noqa: E402
@@ -201,6 +204,23 @@ class TheUnits(unittest.TestCase):
                 self.assertEqual("apt-daily.timer" in said, restored, said)
                 self.assertEqual((d / "timers").exists(), not restored)
 
+    def test_the_restore_timers_command_runs_as_the_document_gives_it(self):
+        text = (ROOT / "bench" / "W_HARNESS.md").read_text(encoding="utf-8")
+        found = re.findall(r"^    systemd-run --on-active=8h --unit=qwen4w-restore /bin/sh -c '([^']*)'", text, re.M)
+        self.assertEqual(len(found), 1)
+        d = scratch(self)
+        for name in ("systemctl", "nvidia-smi"):
+            (d / name).write_text(f'#!/bin/sh\necho {name} "$@"\n', encoding="utf-8")
+            (d / name).chmod(0o755)
+        (d / "timers").write_text("apt-daily.timer\napt-daily-upgrade.timer\n", encoding="utf-8")
+        script = (found[0].replace("/usr/bin/systemctl", f"{d}/systemctl")
+                  .replace("/usr/bin/nvidia-smi", f"{d}/nvidia-smi").replace("/run/qwen4w.timers", f"{d}/timers"))
+        said = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30,
+                              stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"}).stdout.splitlines()
+        self.assertEqual(said, ["nvidia-smi -rgc", "nvidia-smi -rmc", "systemctl try-restart nvidia-overclock.service",
+                                "systemctl start apt-daily.timer apt-daily-upgrade.timer"])
+        self.assertFalse((d / "timers").exists())
+
     def test_the_timers_are_noted_once_a_session(self):
         text = w_units.pilot_unit("acct")["qwen4w-pilot.service"]
         line = next(x for x in text.split("\n") if x.startswith("ExecStartPre=+/bin/sh"))
@@ -244,6 +264,15 @@ class TheDriver(unittest.TestCase):
         (d / "b04").mkdir()
         (d / "b04" / "BLOCK_COMPLETE").write_text("x", encoding="utf-8")
         self.assertEqual(w_run.earlier_blocks(d, 6), ["block b05 of this session is not complete"])
+
+    def test_a_session_directory_of_another_round_is_refused(self):
+        d = scratch(self)
+        for name in ("b00", "b01", "b05"):
+            (d / name).mkdir()
+        self.assertEqual(w_run.other_rounds(d, 6), ["b00 of this session is another round's block",
+                                                    "b01 of this session is another round's block"])
+        self.assertEqual(w_run.other_rounds(d, 1), ["b05 of this session is another round's block"])
+        self.assertEqual(w_run.other_rounds(d / "none", 0), [])
 
     def test_a_blocks_one_invocation_and_the_pilots(self):
         x = W.schedule()[5]
@@ -289,25 +318,167 @@ class TheWaits(unittest.TestCase):
             w_run.settle(lambda x: None, limit_s=300)
         self.assertEqual(sl.call_count, 4)          # at 60, 120, 180 and 240 s; at 300 it gives up
 
-    def said(self, timer: str, units: str):
+    NOW = 100_000.0     # a monotonic clock, well past the times the timer is set back to
+
+    def said(self, timer: str = "active\n", units: str = "", age_h: float = 0.1, after: str = "8h",
+             load: str = "loaded"):
+        """systemctl's answers: the restore timer set `age_h` hours ago for `after`, and the next unit's LoadState."""
         def run(argv, **kw):
-            out = timer if argv[1] == "is-active" else units
+            if argv[1] == "is-active":
+                out = timer
+            elif argv[1] == "list-units":
+                out = units
+            elif argv[2] == "qwen4w-restore.timer":
+                out = (f"TimersMonotonic={{ OnActiveUSec={after} ; next_elapse=1d 2h }}\n"
+                       f"ActiveEnterTimestampMonotonic={int((self.NOW - age_h * 3600) * 1e6)}\n")
+            else:
+                out = load + "\n"
             return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
-        return mock.patch.object(w_run.subprocess, "run", run)
+        for p in (mock.patch.object(w_run.subprocess, "run", run),
+                  mock.patch.object(w_run.time, "monotonic", lambda: self.NOW)):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_the_restore_timer_is_set_and_no_other_unit_runs(self):
         own = "qwen4w-b01.service loaded active running Phase W\n"
-        with self.said("active\n", own):
-            self.assertEqual(w_run.unit_problems("qwen4w-b01.service"), [])
-        with self.said("inactive\n", own + "qwen4w-b00.service loaded activating start Phase W\n"):
-            got = w_run.unit_problems("qwen4w-b01.service")
-        self.assertEqual(len(got), 2)
+        self.said("active\n", own)
+        self.assertEqual(w_run.unit_problems(1), [])
+        self.said("inactive\n", own + "qwen4w-b00.service loaded activating start Phase W\n")
+        got = w_run.unit_problems(1)
+        self.assertEqual(len(got), 2, got)
         self.assertIn("qwen4w-restore.timer is inactive", got[0])
         self.assertIn("another unit of this phase is running: qwen4w-b00.service", got[1])
+
+    def test_the_restore_timer_outlasts_the_blocks_left(self):
+        self.said(age_h=4.5)                    # 3.5 h left: too little for four blocks, enough for three and the pilot
+        self.assertEqual(w_run.unit_problems(4), ["qwen4w-restore.timer fires in 3.5 h, before the 4 h the blocks "
+                                                  "left may take"])
+        self.assertEqual((w_run.unit_problems(5), w_run.unit_problems(None)), ([], []))
+
+    def test_the_restore_timer_is_the_one_set_for_eight_hours(self):
+        self.said(after="30min")
+        got = w_run.unit_problems(None)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("qwen4w-restore.timer is not set for 8h: { OnActiveUSec=30min", got[0])
+
+    def test_the_unit_that_starts_next_is_loaded(self):
+        self.said(load="not-found")
+        self.assertEqual(w_run.unit_problems(2), ["qwen4w-b03.service, which starts when this block succeeds, is "
+                                                  "not-found"])
+        self.assertEqual((w_run.unit_problems(3), w_run.unit_problems(None)), ([], []))   # nothing starts after them
 
     def test_a_pilot_elsewhere_is_refused(self):
         with self.assertRaises(SystemExit), mock.patch.object(sys, "stderr"):
             w_run.main(["--block", "0", "--session", "20270102_220000", "--pilot-dir", "/tmp/wload_20270102_210000"])
+
+    def refused(self, argv: list[str], **stub) -> None:
+        """main refuses before it does anything else."""
+        handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(s, h) for s, h in handlers.items()])
+        root = scratch(self)
+        (root / "results" / "w1_20270102_220000" / "b00").mkdir(parents=True)
+        patches = [mock.patch.object(w_run, "ROOT", root), mock.patch.object(sys, "stderr"),
+                   *[mock.patch.object(w_run, k, v) for k, v in stub.items()],
+                   mock.patch.object(w_run, "own_cgroup", side_effect=AssertionError("went past the refusal"))]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        if argv[0] == "--block":
+            argv = argv + ["--pilot-dir", str(root / "results" / "pilot" / "wload_20270102_210000")]
+        self.assertEqual(w_run.main(argv), 2)       # 3 if it went past the refusal: own_cgroup fails there
+
+    def test_a_block_of_another_round_does_not_start_in_this_session(self):
+        self.refused(["--block", "4", "--session", "20270102_220000"])
+
+    def test_a_pilot_does_not_start_when_the_pilots_history_refuses(self):
+        self.refused(["--pilot"], pilot_history=lambda: ["two load pilots here failed"])
+
+
+class ThePilot(unittest.TestCase):
+    """`pilot_passed`: the load pilot that lets a run go, and the CPU baseline it gives."""
+
+    def passed(self, verdict: str = "pass", commit_why: tuple = (), history: tuple = ()):
+        got = {"verdict": verdict, "reasons": ["a depth-2 server logged n_max 1"], "commit": "a" * 40}
+        with mock.patch.object(w_run.w_control, "control", lambda d: got), \
+                mock.patch.object(w_run.G, "pilot_commit_problems", lambda *a: list(commit_why)), \
+                mock.patch.object(w_run, "pilot_history", lambda: list(history)), \
+                mock.patch.object(w_run.w_watch, "cpu_median", lambda *a: 0.12345):
+            return w_run.pilot_passed(Path("/p/wload_20270102_210000"), "b" * 40, lambda x: None)
+
+    def test_a_passing_pilot_gives_its_median_as_env_txt_records_it(self):
+        self.assertEqual(self.passed(), 0.123)
+
+    def test_a_failed_control_another_commit_or_the_history_stops_the_run(self):
+        for what, kw, why in (("control", {"verdict": "fail"}, "control does not pass: a depth-2 server"),
+                              ("commit", {"commit_why": ("the pilot's commit is not in the run's history",)},
+                               "does not let this run go: the pilot's commit"),
+                              ("history", {"history": ("two load pilots here failed",)},
+                               "does not let this run go: two load pilots")):
+            with self.subTest(what=what):
+                with self.assertRaises(t_run.Stop) as e:
+                    self.passed(**kw)
+                self.assertIn(why, str(e.exception))
+
+
+class ThePreflight(unittest.TestCase):
+    """`preflight` with the host's parts stood in for: what it refuses, and that it refuses."""
+
+    def run_preflight(self, **change):
+        d = scratch(self)
+        splits = []
+        for i in range(2):
+            f = d / f"split{i}"
+            f.write_bytes(b"x" * (i + 1))
+            splits.append(("qwen4", str(f), hashlib.sha256(f.read_bytes()).hexdigest(), i + 1))
+        build = w_run.NB.read_record(W.BUILD_RECORD_SHA, ROOT, rel=W.BUILD_RECORD)
+
+        def run(argv, **kw):
+            if argv[0] == "systemctl":
+                if argv[1] == "is-active":
+                    out = "active\n"
+                elif argv[1] == "show" and argv[2] == "qwen4w-restore.timer":
+                    out = "TimersMonotonic={ OnActiveUSec=8h ; next_elapse=1d }\nActiveEnterTimestampMonotonic=999000\n"
+                else:
+                    out = "loaded\n" if argv[1] == "show" else ""
+            elif argv[-1] == "--version":
+                out = f"version: 1.1.1-dev (build 13296, commit {build['version_commit']})\n"
+            else:
+                out = "CUDA0: NVIDIA GeForce RTX 3090 (24115 MiB, 23000 MiB free)\n"
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        stubs = {"host_checks": lambda record: [], "card_state": lambda card: ({}, []),
+                 "kernel_log_readable": lambda: None, "git_state": lambda: ("a" * 40, 0),
+                 "clone_problems": lambda *a: [], "loadavg": lambda: 0.1}
+        section = change.get("section", W.section())    # before STOP_FILE, which the section prints, is changed
+        patches = [mock.patch.object(t_run, k, v) for k, v in stubs.items()]
+        patches += [mock.patch.object(w_run.subprocess, "run", run),
+                    mock.patch.object(w_run.time, "monotonic", lambda: 1.0),
+                    mock.patch.object(w_run.t_watch, "Card", lambda: None),
+                    mock.patch.object(w_run.t_watch, "service_started", lambda: "123"),
+                    mock.patch.object(w_run.HB, "file_problems", lambda *a: []),
+                    mock.patch.object(s_plan, "files", lambda: change.get("files", splits)),
+                    mock.patch.object(W, "STOP_FILE", change.get("stop_file", str(d / "stop"))),
+                    mock.patch.object(W, "section", lambda: section)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return w_run.preflight({"LLAMA_SERVER_BIN": build["server"]}, build, lambda x: None, 0)
+
+    def test_a_clean_host_passes(self):
+        self.assertEqual(self.run_preflight(), {"head": "a" * 40, "service": "123"})
+
+    def test_the_stop_file_the_model_files_and_the_registration_each_refuse(self):
+        d = scratch(self)
+        (d / "stop").write_text("", encoding="utf-8")
+        wrong = [("qwen4", str(d / "stop"), "0" * 64, 0)]
+        for what, change, why in (("stop", {"stop_file": str(d / "stop")}, "a file at "),
+                                  ("model", {"files": wrong}, "is not the registered file"),
+                                  ("section", {"section": "## Phase W: other text"},
+                                   "does not hold Phase W's section")):
+            with self.subTest(what=what):
+                with self.assertRaises(t_run.Stop) as e:
+                    self.run_preflight(**change)
+                self.assertIn(why, str(e.exception))
 
 
 class TheEndOfABlock(unittest.TestCase):
@@ -342,6 +513,7 @@ class TheEndOfABlock(unittest.TestCase):
 
         def gate(bdir, median, end):
             order.append("gate")
+            self.end = end
             self.assertTrue((bdir / "kernel.log").is_file())
             self.assertFalse((bdir / "BLOCK_COMPLETE").exists())
             return problems
@@ -363,6 +535,7 @@ class TheEndOfABlock(unittest.TestCase):
                    mock.patch.object(w_run.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
                        argv, 0, stdout="no entries\n", stderr="")),
                    mock.patch.object(w_run.w_report, "block_gate", gate), mock.patch.object(sys, "stdout"),
+                   mock.patch.object(w_run, "now", lambda: "1999-01-01T00:00:00+00:00"),
                    mock.patch.object(sys, "stderr")]
         for x in patches:
             x.start()
@@ -376,6 +549,8 @@ class TheEndOfABlock(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue((out / "BLOCK_COMPLETE").is_file())
         self.assertEqual(order[:2], ["watcher stopped", "gate"])
+        self.assertEqual((out / "BLOCK_COMPLETE").read_text(encoding="utf-8").strip(),
+                         dt.datetime.fromtimestamp(self.end).astimezone().isoformat(timespec="seconds"))
 
     def test_a_block_the_report_would_not_count_stops_with_no_mark(self):
         rc, out, _ = self.run_block(["no counted spec-mtpe-n3-u4897f07-mtp1207"])
@@ -387,7 +562,7 @@ class TheEndOfABlock(unittest.TestCase):
 
 class TheControl(unittest.TestCase):
     def test_depth_4s_floor_and_phase_ss_at_1_to_3(self):
-        self.assertAlmostEqual(W.FLOORS[4], 0.191 * 0.191 / 0.256)
+        self.assertEqual(W.FLOORS[4], 0.143)                    # as the section states it
         import s_control as SC
         floors, why = SC.registered_floors()
         self.assertIsNone(why)

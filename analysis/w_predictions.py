@@ -92,7 +92,7 @@ CLOCK_SHARE = 0.01                                    # of a block's samples und
 # the load pilot's floors of accepted over drafted tokens: Phase S's at depths 1 to 3 (its section's sentence), and at
 # depth 4 depth 3's times depth 3's over depth 2's, which S did not measure
 FLOORS = {1: 0.341, 2: 0.256, 3: 0.191}
-FLOORS[4] = FLOORS[3] * FLOORS[3] / FLOORS[2]
+FLOORS[4] = round(FLOORS[3] * FLOORS[3] / FLOORS[2], 3)     # 0.143, the figure the section states
 RETRIES = 2                                           # further attempts of an arm-run that did not finish
 
 
