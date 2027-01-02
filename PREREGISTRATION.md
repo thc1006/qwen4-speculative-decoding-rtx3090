@@ -9867,6 +9867,159 @@ the run's and the load pilot's records, and the path of the home directory on
 the first host in `preflight_tests.txt`, the output of the unit tests run
 there (`SCRUB.txt` in each).
 
+## Phase V: draft depth with two and four requests in flight, thinking on and off, on prompts no run has used
+
+Registered before any Phase V load pilot or run: none had taken place when this was first committed, and no prompt of its file had been sent to a server. Every planning figure below is printed by `analysis/v_predictions.py` from committed records, its output is `analysis/v_predictions_output.md`, and `python3 analysis/v_predictions.py --section` prints this section whole. The harness is written after this text; what it must do is listed under "What the harness must do". Any later revision is listed at the end of this section with what had run by then.
+
+**Why.** With two and four requests in flight Phase S made no decision: an MTP arm repeated a response in some sub-blocks, Phase S's rule removed those sub-blocks from the arm's comparisons, and at neither number did a comparison between two depths keep the four sub-blocks it needs. With thinking off, no run of this study has put more than one request in flight.
+
+**Questions.** At each of four conditions (thinking on and thinking off, each with two and with four requests in flight), on Phase N's build and argv at stock clocks and 420 W, at temperature 0, with the new file and responses of up to 2,048 tokens, on the prompts below:
+
+- E: is each of depths 1, 2 and 3 faster than no speculation, and by more than 1 %?
+- L: is depth 1 more than 2 % slower than depth 2?
+- U: is depth 2 more than 2 % slower than depth 3?
+
+**A rule changed after Phase S's data.** Phase V keeps every sub-block, one with a repeated response (Phase R's "Collapse") included. This was decided after reading Phase S's data, and it is applied to prompts no run has used. In the MTP arms of Phases S, R and P in flight, a repeated request decodes 7.4 % faster than the same prompt's other requests of the same run and arm and holds 2.4 % of its arm-run's tokens; an arm-run with one differs from the same arm's arm-runs without one by +0.07 % (37 arm-runs); and over Phase S's 9 comparisons in flight that can be computed both ways, every sub-block against the sub-blocks without a repeat differs by +0.01 % on average and 0.21 % at most, against the 2 % margin of L and U. Under this rule Phase S's judged run would give depth 2 at two and depth 2 at four requests in flight; Phase S's conclusions stand. Repeated responses are counted and listed as before, and each comparison is also given without the sub-blocks in which one of its MTP arms holds one, as Phase S removed them, with no verdict.
+
+**The prompts.** `bench/prompts/v_prompts.jsonl` (sha256 `8cc9e3bde2157077dc8b1700417444ed5de33dfe9c41716914471e36307c7948`), which `bench/v_prompts.py` chooses by Phase H's rule from Phase H's three pinned sources, as Phase S did: where Phase H took the ten eligible items of each of its ten kinds with the lowest keys and Phase S the next ten, Phase V takes the ten after those. An item whose text is one of Phase H's or Phase S's, or one already taken, is passed over. The 100 prompts share no tag and no text with theirs, and are sent in key order.
+
+**The build, the file and the server.** As Phase S's for requests in flight: upstream llama.cpp at 4897f076248f6198d9d1f0679f5c2219156f9aa8 with its build record and checks, and Phase N's argv for its Qwen4 arm with `--parallel N -cb` and `-c` at N times 16384 at N in flight. The model is the new file of `unsloth/Qwen4-35B-A3B-GGUF` (`models/UD-IQ4_XS-mtp1207/`, revision 9bf175881f7277a5721b020e78d42b0983b07cb1) alone, its splits checked against the sha256 and sizes Phase R registered. A depth-n arm is Phase N's argv with `--spec-draft-n-max n --spec-draft-n-min 1`, greedy drafts, `--spec-draft-p-min 0`.
+
+**Arms.** 20, in one invocation of the driver: four for each condition and the control's four names.
+
+1. `baseline-u4897f07-mtp1207-c2`: no speculation, thinking on, two requests in flight
+2. `spec-mtpe-n1-u4897f07-mtp1207-c2`: depth 1, thinking on, two requests in flight
+3. `spec-mtpe-n2-u4897f07-mtp1207-c2`: depth 2, thinking on, two requests in flight
+4. `spec-mtpe-n3-u4897f07-mtp1207-c2`: depth 3, thinking on, two requests in flight
+5. `baseline-u4897f07-mtp1207-c4`: no speculation, thinking on, four requests in flight
+6. `spec-mtpe-n1-u4897f07-mtp1207-c4`: depth 1, thinking on, four requests in flight
+7. `spec-mtpe-n2-u4897f07-mtp1207-c4`: depth 2, thinking on, four requests in flight
+8. `spec-mtpe-n3-u4897f07-mtp1207-c4`: depth 3, thinking on, four requests in flight
+9. `baseline-u4897f07-mtp1207-think0-c2`: no speculation, thinking off, two requests in flight
+10. `spec-mtpe-n1-u4897f07-mtp1207-think0-c2`: depth 1, thinking off, two requests in flight
+11. `spec-mtpe-n2-u4897f07-mtp1207-think0-c2`: depth 2, thinking off, two requests in flight
+12. `spec-mtpe-n3-u4897f07-mtp1207-think0-c2`: depth 3, thinking off, two requests in flight
+13. `baseline-u4897f07-mtp1207-think0-c4`: no speculation, thinking off, four requests in flight
+14. `spec-mtpe-n1-u4897f07-mtp1207-think0-c4`: depth 1, thinking off, four requests in flight
+15. `spec-mtpe-n2-u4897f07-mtp1207-think0-c4`: depth 2, thinking off, four requests in flight
+16. `spec-mtpe-n3-u4897f07-mtp1207-think0-c4`: depth 3, thinking off, four requests in flight
+17. `baseline-u4897f07-mtp1207-aa1-c4`: the control, name 1, thinking on, no speculation at four requests in flight
+18. `baseline-u4897f07-mtp1207-aa2-c4`: the control, name 2, thinking on, no speculation at four requests in flight
+19. `baseline-u4897f07-mtp1207-aa1-think0-c4`: the control, name 1, thinking off, no speculation at four requests in flight
+20. `baseline-u4897f07-mtp1207-aa2-think0-c4`: the control, name 2, thinking off, no speculation at four requests in flight
+
+**The control.** No speculation against itself at four requests in flight, under two names of its own with the argv and request bodies of that condition's arm. With thinking on and with thinking off, 4 sub-blocks each, each name first in two. The estimate is the mean over the sub-blocks of the log ratio of name 2's rate to name 1's, and the control holds when it lies within 0.99 to 1.01, ends included. A control that fails or cannot be estimated withholds every verdict of its thinking mode's two conditions. It cannot be estimated unless all 4 of its sub-blocks are counted for both names.
+
+**Schedule.** Every condition's arms run in two 4 x 4 Williams squares (8 sub-blocks), so within a condition each arm takes each position and follows each other arm equally often. The rows are the runner's `williams_square` over each condition's arms in the order listed above, shuffled with one `random.Random(20270103)`, drawn for c2, c4, c2-off, c4-off, then each again. The 40 sub-blocks run in 8 super-blocks of five: a control sub-block (thinking on where the super-block's number s, counted from 0, is even, off where it is odd, its sub-block s // 2), then sub-block s of the four conditions rotated left by s mod 4. `analysis/v_predictions_output.md` lists them. A comparison's block is the sub-block, and every comparison is within one condition.
+
+**Requests.** Phase S's for requests in flight, on the prompts above: each prompt once an arm-run, in the file's order, temperature 0, `cache_prompt` false, streamed; thinking off by `chat_template_kwargs {"enable_thinking": false}` in a `-think0` arm; N client workers draw from one queue, worker w naming slot w, and the warm-up is N requests at once.
+
+**Rules.** Phase S's for requests in flight apply (Phase R's "Rules" and "Rates and estimates", its crash classes and retry rounds, each MTP arm tested against its condition's baseline), with these changes. An arm-run's rate is its rate while the server is full, over every request. A repeated response is counted and listed, and removes nothing. With thinking off, a response holding reasoning text, of a counted arm-run or not, leaves the two thinking-off conditions without verdicts. A response under 32 tokens is counted and listed; the 32-token rule of one request in flight does not apply, since here the unit is the arm-run. A comparison needs 4 of its 8 sub-blocks counted for both arms.
+
+**Families.** Bonferroni within each, none across them. E: each of the twelve MTP arms against its condition's baseline at 99.58 % two-sided; faster when the interval lies above 1, eligible when its lower end is above 1.01. L, depth 1 over depth 2, and U, depth 2 over depth 3, four comparisons each, one a condition, each at 98.75 % one-sided (the ends of the two-sided 97.50 % interval): shown more than 2 % slower when the upper end lies below 0.98. Each estimate is the mean over sub-blocks of the log ratio of the two arm-runs' rates, with a t interval on one fewer degrees of freedom than sub-blocks. Where the lower end of L's or U's lies above 0.98, the report says the first of the two is shown not more than 2 % slower than the second (described, not judged).
+
+**Decision.** Phase S's rule at each condition: the smallest eligible depth that is not shown more than 2 % slower than an eligible next one; no speculation if no depth is eligible; depth 1 is not judged against depth 3. An arm that fails the crash rule is not eligible, and a comparison with it reads as not shown. There is no decision at a condition where a depth that does not fail the crash rule is not judged against no speculation, or where L or U between two arms that do not fail it is not judged; none at any condition when no verdicts are computed; and none in a thinking mode whose control fails or cannot be estimated. Depth 2 is **borne out** with thinking on at a condition when the rule gives depth 2 there, neither depth 1 nor depth 3 fails the crash rule, L was judged, and U was judged and does not show depth 2 more than 2 % slower than depth 3.
+
+**What the README says.** With thinking on, at two and at four requests in flight, its setting of depth 2 is said to be borne out on these prompts, or not, with what they showed and any depth that failed the crash rule; where there is no decision, that the new prompts did not decide it. With thinking off, where the rule gives a depth, that these prompts chose it for that number in flight, and that the choice has not been tested on others; where there is no decision, that the phase did not decide it. This phase changes no setting by itself.
+
+**No verdicts, stopped runs, reruns and activity.** Phase R's paragraphs of those names apply, with `analysis/v_report.py`, this phase's arms, files and load pilot, and `ACTIVITY.txt` written before the report first prints a run's report. Where Phase R's name the known negative, this phase reads the two controls: a completed run with no breach of the activity rule, in which either control fails or cannot be estimated, is not run again under this text unless its build, files, prompts, design or manifest settings were not the registered ones.
+
+**Scoring.** Each range and direction in the numbered list, and the prediction that depth 2 is borne out, is scored on its own. A range holds when the comparison's estimate, rounded half up to two decimals, lies within it, ends included; a direction holds when the verdict is it; the last holds at a condition when its decision bears depth 2 out. The first holds or fails as the controls do, and is not scored when one cannot be estimated or the run's build, file, prompts, design or manifest settings are not the registered ones. No other is scored when no verdicts are computed; nor one for a thinking mode whose control fails; nor a range or direction when its comparison is not judged or uses an arm that fails the crash rule; nor the last at a condition without a decision.
+
+**Load pilot.** Before the run, `D_PILOT=load-v1`, with the offsets at 0, starts each of the 20 arms once with the run's argv and request bodies, warms it up and sends the first two prompts of Phase H's file, and each MTP arm 20 further prompts of that file, those Phase P's pilot sent. No prompt of Phase V's file reaches a server before the run. The pilot is checked for every arm as Phase S's was: each depth-n arm's logged `n_max` is n, over its first two prompts each MTP arm accepts at least its floor, 0.341 at depth 1, 0.256 at depth 2, 0.191 at depth 3, and no response of a `-think0` arm holds reasoning text. Phase S's rules on repeating a failed pilot, and on a crash or a hang, apply.
+
+**Error rates.** At a condition L and U can each err in the direction tested, and E over its three arms in the direction of a gain: at the nominal levels at most 3.125 % a condition and 12.5 % over the four, by the union bound. Bearing depth 2 out is not finding it the best of the three.
+
+**Predictions.** From `analysis/v_predictions.py`, a derivation and not evidence; the numbered list below is printed there word for word. Each range is exp(ln g +- (1.96 sd + s + a)) spanning every stand-in the output lists: sd combines the spread of another 100 prompts of the same kinds and each run's sub-blocks, s is the session allowance of 0.44 %, and a is an allowance for a stand-in that did not run its condition. With thinking on the stand-ins are Phase S's and Phase R's runs, so those predictions repeat what was seen on other prompts. With thinking off no run of this study has put requests in flight: each figure is Phase S's ratio at one request in flight times the change its thinking-on ratios made from one in flight to that number, with a allowing half that change. A direction is predicted only where that outcome has probability at least 0.8 for every stand-in and both signs of the allowances.
+
+1. The control holds with thinking on and with thinking off.
+2. Family E: depths 1, 2 and 3 are faster than no speculation with thinking on at two and four requests in flight and with thinking off at two requests in flight; depths 2 and 3 are faster than no speculation with thinking off at four requests in flight. Not predicted: depth 1 with thinking off at four requests in flight.
+3. Depth 2 over no speculation rounds to 1.19 to 1.25 with thinking on at two requests in flight; 1.15 to 1.22 with thinking on at four requests in flight; 1.09 to 1.44 with thinking off at two requests in flight; 1.04 to 1.42 with thinking off at four requests in flight.
+4. Family L, depth 1 against depth 2: depth 1 shown more than 2 % slower with thinking on at two and four requests in flight and with thinking off at four requests in flight, its estimate rounding within 0.94 to 0.97 with thinking on at two requests in flight; 0.91 to 0.95 with thinking on at four requests in flight; 0.88 to 0.96 with thinking off at four requests in flight. Not predicted: with thinking off at two requests in flight.
+5. Family U, depth 2 against depth 3: depth 2 not shown more than 2 % slower with thinking on at two and four requests in flight and with thinking off at two requests in flight, its estimate rounding within 1.03 to 1.06 with thinking on at two requests in flight; 0.99 to 1.02 with thinking on at four requests in flight; 0.97 to 1.08 with thinking off at two requests in flight. Not predicted: with thinking off at four requests in flight.
+6. Depth 2 is borne out with thinking on at two and four requests in flight. Which depth the rule gives with thinking off is not predicted.
+
+**Size and precision.** At the widest spread between sub-blocks Phase S showed in flight (0.78 %), the end of L's or U's interval lies about 0.79 % from its estimate, and one whose true ratio is 0.97 is shown more than 2 % slower with probability 0.80. The estimator has no term for the choice of prompts: the verdicts are about these 100 prompts, and only the ranges above allow for another 100.
+
+**Cost.** The arm-runs and the gaps between them take about 9.4 h, from Phase S's arm-run times, a thinking-off arm in flight taken as its thinking-on time at the same number in flight, times its depth's ratio of thinking-off to thinking-on time at one in flight. Preflight and load pilot are extra. An overrun runs to completion.
+
+**Described, not judged.** Every ratio beside the same ratio from Phases S and R, with and without the sub-blocks in which one of the comparison's MTP arms holds a repeated response; each ratio by kind; acceptance by draft position; the responses under 32 tokens; peak memory; clocks and power in decode windows; crashes by arm, class and server instance; and every Xid line.
+
+**What the harness must do.** Beyond what Phase S's does:
+
+- `D_RUN=v1` and `D_PILOT=load-v1` in `bench/run_d.sh`; the 20 arms, a `-think0` arm with requests in flight and the control's `-aa` names among them; the schedule, checked against `analysis/v_predictions_output.md`, each record's block index its sub-block.
+- The run reads `bench/prompts/v_prompts.jsonl` and refuses any other sha256; the load pilot reads Phase H's file and refuses this phase's.
+- `analysis/v_report.py`, whose committed report is byte for byte its output from the run's directory, with the families, the control and the decision as above.
+- Tests over all the arms, and each new guard with a mutation in `tests/mutate.py` that the suite kills.
+
+**Not in this phase.** Depths above 3; the earlier file; long prompts; numbers in flight other than two and four; one request in flight; sampling other than temperature 0; the power limit; the clock offsets; the quality of the responses, which is not graded.
+
+### Phase V results, 2027-01-01
+
+Run `results/v1_20270101_123000`, on `00f04a1`, after the load pilot
+`results/pilot/vload_20270101_094856` on `954f69c`, an ancestor of it, which
+the driver's control accepted (`v_control_check.txt`). The registration merged
+on GitHub at 12:29:06 on 2027-01-01; the driver started at 12:30:00, wrote
+env.txt at 14:42:48 after its preflight, and `RUN_COMPLETE` at 22:54:11
+(+08:00). Report: `analysis/v_report_v1_20270101_123000.md`
+(`analysis/v_report.py`), as first printed. The host's name is replaced by
+`<host>` in the record files (`HOSTNAME.txt`), and the runner's one file of
+all the records, over GitHub's limit for a file, is left out
+(`ALL_RESULTS.txt`). `analysis/v_results.py` prints this section.
+
+**Before the run.** The power limit was set from 450 to 420 W before the load
+pilot and back to 450 W after the run (`HOST_CHANGES.log`). The host had
+rebooted into kernel 6.12.122 on 2026-12-29; Phase S ran on 6.12.111, with the
+same driver, 610.43.02. The load pilot's kernel.log holds three NVRM
+NV_ERR_NO_MEMORY lines at 12:02:13, as Phase N's first load pilot's did. The
+pilot passed its checks, and the run's kernel log holds no NVRM line.
+
+**Requests and crashes.** 14,400 of 14,400 requests counted, no arm-run was
+run again, no server crashed and the kernel log holds no Xid line. Both
+controls held, thinking on at 1.0004 and thinking off at 0.9965. No response
+with thinking off held reasoning text. With thinking on, 298 of the 7,200
+requests ran to the 2,048-token cap while still reasoning and returned no
+answer: 133 of 3,200 at two in flight and 165 of 4,000 at four.
+
+**Verdicts.** The rule gives depth 2 at all four conditions. With thinking on
+that is the README's depth, borne out at two and at four requests in flight:
+depth 1 was shown more than 2 % slower than depth 2, and depth 2 was shown not
+more than 2 % slower than depth 3; with thinking off these prompts chose depth
+2 at both numbers in flight, and the choice has not been tested on others. At
+four in flight with thinking off depth 3's estimate was higher, 1.2145 against
+1.1865 times no speculation, and depth 2 was not shown to be within 2 % of it
+(depth 2 over depth 3: 0.9770, 0.9640 to 0.9901). All 30 scored predictions
+were correct.
+
+| comparison | thinking on, two in flight | thinking on, four in flight | thinking off, two in flight | thinking off, four in flight |
+|---|---|---|---|---|
+| depth 1 over no speculation | 1.1617 (1.1561 to 1.1674) | 1.1019 (1.0944 to 1.1094) | 1.1689 (1.1638 to 1.1740) | 1.0981 (1.0836 to 1.1129) |
+| depth 2 over no speculation | 1.2222 (1.2186 to 1.2258) | 1.1774 (1.1720 to 1.1829) | 1.2645 (1.2577 to 1.2713) | 1.1865 (1.1623 to 1.2112) |
+| depth 3 over no speculation | 1.1658 (1.1614 to 1.1703) | 1.1764 (1.1676 to 1.1853) | 1.2305 (1.2179 to 1.2431) | 1.2145 (1.1872 to 1.2424) |
+| depth 1 over depth 2 | 0.9505 (0.9474 to 0.9537) | 0.9358 (0.9306 to 0.9411) | 0.9244 (0.9218 to 0.9270) | 0.9255 (0.9123 to 0.9389) |
+| depth 2 over depth 3 | 1.0483 (1.0454 to 1.0513) | 1.0009 (0.9957 to 1.0061) | 1.0277 (1.0196 to 1.0358) | 0.9770 (0.9640 to 0.9901) |
+
+Family E's intervals are two-sided 99.58 %; L's and U's two-sided 97.50 %,
+whose ends are the one-sided 98.75 % bounds. Every comparison used all 8
+sub-blocks. As registered, a collapsed response removes nothing: 16 collapsed,
+10 into repetition and 6 by the acceptance rule (from depth 2, at least 256
+drafted tokens with 95 % or more accepted). Leaving out the sub-blocks of the
+MTP arms that held one, as Phase S did, moves no estimate by more than 0.004
+(described, not judged).
+
+**The window.** `full_load_window`, the registered measure, ends the window at
+the first completion after the last request is sent. In three MTP arm-runs
+another worker finished 6.3 to 8.5 ms before that send, after the last prompt
+had been taken from the queue, so the window ran 3.3 s longer with one worker
+idle, and those arm-runs' rates are 0.15 to 0.28 % lower than they would be
+with the window ended at that earlier completion. Ending it there instead
+moves seven of the twenty ratios in the fourth decimal, by at most 0.0004, and
+the ends of their intervals by at most 0.0012; it changes no verdict, decision
+or prediction score.
+
+**Activity.** `ACTIVITY.txt` records no tool call in the run's measured
+window, no subagent and no SSH login. It found no breach of the activity rule.
+
 ## Phase W: draft depth across the card's clocks (registered before the run)
 
 Registered before any Phase W load pilot or run. On the second host, before this was committed, llama.cpp had been built for this phase and the model file checked there against its sha256, and each of the four clock pairs below had been locked once under a CUDA test load that is not llama.cpp; no Phase W arm had been started there. `python3 analysis/w_predictions.py --section` prints this section whole. Any later revision is listed at the end of this section with what had run by then.

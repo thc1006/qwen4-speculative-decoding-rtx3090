@@ -202,3 +202,8 @@ kernel log holds an Xid line (PREREGISTRATION.md, "Phase S results,
 Phase T, at stock clock offsets on the second host, on upstream 4897f0762 with
 Phase S's prompts, had no crash in its run (3,200 requests), and its kernel
 log holds no Xid line (PREREGISTRATION.md, "Phase T results, 2027-01-01").
+
+Phase V, at stock clocks and the default `-ub`, on upstream 4897f0762 with its
+own 100 prompts, had no crash in its run (14,400 requests, 9,600 of them with
+MTP and two or four in flight), and its kernel log holds no Xid line
+(PREREGISTRATION.md, "Phase V results, 2027-01-01").

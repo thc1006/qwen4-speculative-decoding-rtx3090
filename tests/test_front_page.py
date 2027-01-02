@@ -36,7 +36,8 @@ OLD_ANCHORS = (
     "p-thinking-off-and-requests-in-flight-on-phase-ns-build q-mtp-at-the-files-default-sampling-on-phase-ns-build "
     "r-thinking-off-and-two-and-four-requests-in-flight-at-stock-clocks "
     "s-the-draft-depth-on-100-prompts-not-used-to-choose-it "
-    "t-phase-ss-single-request-conditions-on-a-second-host the-crashes what-these-results-do-not-cover "
+    "t-phase-ss-single-request-conditions-on-a-second-host "
+    "v-the-draft-depth-with-two-and-four-requests-in-flight the-crashes what-these-results-do-not-cover "
     "upstream-llamacpp how-the-measurements-are-made the-order-of-registrations-and-runs how-to-recompute "
     "host-build-and-weights other-measurements continuous-integration licence").split()
 
@@ -129,11 +130,11 @@ class TheFrontPage(unittest.TestCase):
     def test_it_says_which_phases_ran_overclocked(self):
         text = " ".join(read("README.md").split())
         self.assertIn("**Phases L1 to F ran with the card overclocked** (+100 MHz graphics, +800 MT/s memory). "
-                      "Phases G, H, M, I, J, K, N, P, Q, R, S and T ran at stock clocks. Do not compare rates across the "
+                      "Phases G, H, M, I, J, K, N, P, Q, R, S, T and V ran at stock clocks. Do not compare rates across the "
                       "two groups.", text)
 
     def test_every_anchor_the_readme_had_is_on_it(self):
-        self.assertEqual(len(OLD_ANCHORS), 42)
+        self.assertEqual(len(OLD_ANCHORS), 43)
         self.assertEqual([a for a in OLD_ANCHORS if a not in anchors(read("README.md"))], [])
 
     def test_the_layout_sends_each_old_anchor_to_a_file_that_has_it(self):
@@ -184,7 +185,10 @@ class TheFigures(unittest.TestCase):
             d["soff"][0] = 1.6
 
         def crowded(d):
-            d["c4"][0] = 1.3
+            d["c4"][0] = 1.36
+
+        def crowded_flat(d):
+            d["voff2"][0] = 1.2
 
         def deeper(d):
             d["new"][5][0] = 1.6
@@ -252,10 +256,11 @@ class TheFigures(unittest.TestCase):
             d["new"][1][1] = 0.9
 
         real = FIG.read()
-        for change, words in ((single, "1.4 to 1.5 times"), (crowded, "about 1.2 times"),
+        for change, words in ((single, "1.4 to 1.5 times"), (crowded, "1.2 to 1.3 times"),
                               (deeper, "more than 2 tokens"), (kinds, "code and maths"), (limit, "a tenth slower"),
                               (maths, "code and maths"), (others, "some others gained a little"),
-                              (single_low, "1.4 to 1.5 times"), (crowded_low, "about 1.2 times"),
+                              (single_low, "1.4 to 1.5 times"), (crowded_low, "1.2 to 1.3 times"),
+                              (crowded_flat, "1.2 to 1.3 times"),
                               (level_at_5, "more than 2 tokens"), (old_layer, "more than 2 tokens"),
                               (energy, "a tenth slower"), (off_axis, "every interval fits the axis"),
                               (off_axis_depth, "every interval fits the axis"), (depth_3, "more than 2 tokens"),
@@ -352,12 +357,43 @@ class TheRefusals(unittest.TestCase):
         self.assertIn(why, str(e.exception))
 
     def test_a_stock_clock_phase_with_a_crash(self):
-        self.refused("docs/findings.md", ", at stock clocks, had no crash", ", at stock clocks, had a crash",
+        self.refused("docs/findings.md", ", at stock clocks, had no", ", at stock clocks, had a",
                      "a stock-clock phase had a crash")
 
     def test_depth_2_not_faster_at_a_power_limit(self):
         self.refused("analysis/k_report_k1_20261214_155230.md", "| faster | 0.7630", "| not shown | 0.7630",
                      "at 420 W depth 2 is not faster")
+
+    def test_depth_3_not_higher_at_four_in_flight_with_thinking_off(self):
+        self.refused("analysis/v_report_v1_20270101_123000.md", "| c4-off | depth 3 over no speculation | 1.2145 |",
+                     "| c4-off | depth 3 over no speculation | 1.1845 |",
+                     "depth 3's estimate at four in flight with thinking off is not the higher one")
+
+    def test_depth_1_not_shown_slower_with_two_in_flight(self):
+        row = ("| c2 | depth 1 over depth 2 | 0.9505 | 0.9474 to 0.9537 | 8 | 7.0 "
+               "| 0.9501 (0.9442 to 0.9560) over 5 "
+               "| depth 1 is shown more than 2 % slower than depth 2 |")
+        self.refused("analysis/v_report_v1_20270101_123000.md", row,
+                     row.replace("| depth 1 is shown more than 2 % slower than depth 2 |", "| not shown |"),
+                     "depth 2 with thinking on in flight is not shown as the words give it")
+
+    def test_depth_2_not_within_depth_3_with_two_in_flight(self):
+        row = ("| c2 | depth 2 over depth 3 | 1.0483 | 1.0454 to 1.0513 | 8 | 7.0 "
+               "| 1.0490 (1.0440 to 1.0541) over 5 "
+               "| depth 2 is shown not more than 2 % slower than depth 3 (described, not judged) |")
+        self.refused("analysis/v_report_v1_20270101_123000.md", row,
+                     row.replace("| depth 2 is shown not more than 2 % slower than depth 3 (described, not judged) |",
+                                 "| depth 2 is not shown more than 2 % slower than depth 3 |"),
+                     "depth 2 with thinking on in flight is not shown as the words give it")
+
+    def test_depth_2_within_depth_3_at_four_in_flight_with_thinking_off(self):
+        row = ("| c4-off | depth 2 over depth 3 | 0.9770 | 0.9640 to 0.9901 | 8 | 7.0 "
+               "| 0.9736 (0.9570 to 0.9905) over 6 "
+               "| depth 2 is not shown more than 2 % slower than depth 3 |")
+        self.refused("analysis/v_report_v1_20270101_123000.md", row,
+                     row.replace("| depth 2 is not shown more than 2 % slower than depth 3 |",
+                                 "| depth 2 is shown not more than 2 % slower than depth 3 (described, not judged) |"),
+                     "depth 2 at four in flight with thinking off is within 2 % of depth 3 after all")
 
     def test_phase_m_choosing_depth_3(self):
         self.refused("analysis/m_report_m1_20261210_164550.md", "chosen: depth 2;", "chosen: depth 3;",

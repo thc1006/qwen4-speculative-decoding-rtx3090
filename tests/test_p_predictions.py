@@ -562,6 +562,7 @@ class TheSection(unittest.TestCase):
                                  "## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's build",
                                  "## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build",
                                 "## Phase T: Phase S's single-request conditions on a second host",
+                                 "## Phase V: draft depth with two and four requests in flight, thinking on and off, on prompts no run has used",
                                  "## Phase W: draft depth across the card's clocks (registered before the run)"])
 
     def test_every_decimal_in_the_section_is_one_the_output_prints(self):

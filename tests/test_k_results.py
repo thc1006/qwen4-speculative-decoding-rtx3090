@@ -40,6 +40,7 @@ import q_results as QR  # noqa: E402
 import r_results as RRS  # noqa: E402
 import s_results as SRS  # noqa: E402
 import t_results as TR  # noqa: E402
+import v_results as VRS  # noqa: E402
 from tests import documents as DOC  # noqa: E402
 
 RESULTS = "### Phase K results, "
@@ -634,7 +635,8 @@ class TheTexts(unittest.TestCase):
                                       + QR.texts(ROOT / "results" / "q1_20261224_162816")["docs/xid_findings.md, Phase Q"]
                                       + "\n\n" + RRS.texts()["docs/xid_findings.md, Phase R"]
                                       + "\n\n" + SRS.texts()["docs/xid_findings.md, Phase S"]
-                                      + "\n\n" + TR.texts()["docs/xid_findings.md, Phase T"] + "\n"))
+                                      + "\n\n" + TR.texts()["docs/xid_findings.md, Phase T"]
+                                      + "\n\n" + VRS.texts()["docs/xid_findings.md, Phase V"] + "\n"))
         self.assertEqual(text.count("Phase K"), block.count("Phase K"))
 
     def test_no_other_readme_part_names_phase_k(self):
@@ -675,8 +677,8 @@ class TheLaterPhases(unittest.TestCase):
     runs' records; the status line's date is the latest results' or run's."""
 
     def test_the_phases_at_stock_clocks_are_the_records(self):
-        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P", "Q", "R", "S", "T"])
-        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N, P, Q, R, S and T")
+        self.assertEqual(KRS.stock_phases(), ["G", "H", "M", "I", "J", "K", "N", "P", "Q", "R", "S", "T", "V"])
+        self.assertEqual(KRS.STOCK, "G, H, M, I, J, K, N, P, Q, R, S, T and V")
         for run in ("n1_20261216_103002", "p1_20261218_092059", "q1_20261224_162816", "r1_20261227_091754",
                     "s1_20261228_122242", "s1_20261229_032951"):
             zeroed = {json.loads(f.read_text(encoding="utf-8"))["offsets_zeroed"]
@@ -710,7 +712,7 @@ class TheLaterPhases(unittest.TestCase):
 
     def test_the_counts_of_n_and_p_in_the_crash_parts(self):
         t = KRS.texts(RUN)
-        self.assertIn("576, 8,000, 3,600, 6,400, 6,400, 9,600, 19,200 (over S's two runs) and 3,200 requests.",
+        self.assertIn("576, 8,000, 3,600, 6,400, 6,400, 9,600, 19,200 (over S's two runs), 3,200 and 14,400 requests.",
                       joined(t["docs/findings.md, the crashes in what it found"]))
         self.assertIn("had no crash in 3,600, 6,400, 6,400 and 9,600 requests and ran no arm with the offsets. Of "
                       "these, 1,600 of Phase P's ran MTP at depth 2 with two or four requests in flight, and 4,800 of "
@@ -718,6 +720,9 @@ class TheLaterPhases(unittest.TestCase):
                       "build and settings, had no crash in 9,600 requests in either of its two runs, 4,800 of each with "
                       "MTP at depth 1, 2 or 3 in two or four requests in flight, and ran no arm with the offsets.",
                       joined(t["docs/crashes.md, the crashes"]))
+        self.assertIn("Phase V, on 100 more prompts on the same build, with both offsets 0 and the default `-ub`, had "
+                      "no crash in 14,400 requests, 9,600 of them with MTP at depth 1, 2 or 3 in two or four requests "
+                      "in flight, and ran no arm with the offsets.", joined(t["docs/crashes.md, the crashes"]))
 
     def test_another_phase_at_stock_clocks(self):
         with mock.patch.object(KRS, "stock_phases", lambda: ["G", "H", "M", "I", "J", "K", "N", "P", "Q"]):
@@ -740,7 +745,15 @@ class TheLaterPhases(unittest.TestCase):
         with mock.patch.object(KRS.DS, "later", lambda: lv):
             with self.assertRaises(SystemExit) as e:
                 KRS.texts(RUN)
-        self.assertIn("a crash or an `-ub` in N, P, R or S", str(e.exception))
+        self.assertIn("a crash or an `-ub` in N, P, R, S or V", str(e.exception))
+
+    def test_phase_vs_requests_in_flight_at_other_depths(self):
+        lv = {k: dict(v) for k, v in KRS.DS.later().items()}
+        lv["V"]["flight_depths"] = {"2": 9600}
+        with mock.patch.object(KRS.DS, "later", lambda: lv):
+            with self.assertRaises(SystemExit) as e:
+                KRS.texts(RUN)
+        self.assertIn("the depths of the MTP requests in flight of Phase P, R or V", str(e.exception))
 
 
 class TheTextsRefuse(unittest.TestCase):

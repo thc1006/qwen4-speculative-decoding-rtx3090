@@ -141,7 +141,8 @@ def builds_and_clocks() -> None:
     r = [json.loads(f.read_text(encoding="utf-8")) for f in sorted((ROOT / "results" / R_RUN / "sq1").glob("*__rep*.json"))]
     need(r and all("/4897f076/" in next(a for a in x["argv"] if a.endswith("/llama-server")) for x in r),
          "a phase the summary names ran another build")
-    need(by["S"] == {"4897f0762"} and "S" in DS.offsets_read_zeroed(), "Phase S ran another build or other clocks")
+    need(all(by[p] == {"4897f0762"} and p in DS.offsets_read_zeroed() for p in ("S", "V")),
+         "Phase S or V ran another build or other clocks")
     for run in ("b_20261205_191636", "l2_20261205_012903"):
         rows = [json.loads(x) for f in sorted((ROOT / "results" / run).glob("*.jsonl"))
                 for x in f.read_text(encoding="utf-8").splitlines() if x.startswith("{")]
@@ -173,9 +174,11 @@ def facts() -> dict:
     f["revs"] = weights()
     f["even"] = tuple(round(v[2], -1) for _, v in sorted(DS.end_to_end().items()))
     f["lengths"], f["alike"] = h_lengths(), alike()
-    f["peak"] = (peak(Q_RUN), peak("j1_20261213_055404"), peak(R_RUN))
+    flight = max((peak(R_RUN), "R"), (peak(DS.V_RUN), "V"))
+    f["peak"] = (peak(Q_RUN), peak("j1_20261213_055404"), flight[0])
+    f["peak_flight"] = flight[1]
     rr = report("r")
-    need(all("--no-cache-prompt" in argv for run in (Q_RUN, R_RUN, DS.S_RUN) for argv in argvs(run)),
+    need(all("--no-cache-prompt" in argv for run in (Q_RUN, R_RUN, DS.S_RUN, DS.V_RUN) for argv in argvs(run)),
          "a run had the prompt cache on")
     need(rr.count("- setting: new file, depth 2 (decided)") == 3,
          "Phase R did not decide depth 2 on the new file at all three conditions")
@@ -190,6 +193,13 @@ def facts() -> dict:
     # SR.facts() stops unless depth 2 is borne out with one request at a time and in flight is not decided
     st = SR.facts()["table"]
     f["s"] = tuple(st[c, "depth 2 over no speculation"][0] for c in ("on", "off"))
+    # Phase V: depth 2 borne out with thinking on and chosen with it off, two and four requests in flight
+    DS.v_decisions()
+    vt = SR.family((A / f"v_report_{DS.V_RUN}.md").read_text(encoding="utf-8"), "### Family E")
+    f["v"] = tuple(vt[c, "depth 2 over no speculation"][0] for c in ("c2", "c4", "c2-off", "c4-off"))
+    vl = SR.family((A / f"v_report_{DS.V_RUN}.md").read_text(encoding="utf-8"), "### Family L")
+    need(all(vl[c, "depth 1 over depth 2"][3] == SR.SLOWER for c in ("c2-off", "c4-off")),
+         "depth 1 with thinking off in flight was not shown slower than depth 2")
     f["drafted"] = {a: int(one("d1", rf"^\| {a} \| (\d+) \| \d+ \| [0-9.]+ \| \d+ \|")[0])
                     for a in ("ngram-mod-n24", "ngram-map-k4v-m8")}
     need(max(f["drafted"].values()) < 2000, "an n-gram arm drafted 2,000 tokens or more")
@@ -224,8 +234,8 @@ def front(f: dict) -> str:
     rows = [
         ("one request at a time, thinking on", "as above", "M, Q, S"),
         ("thinking off, temperature 0", "as above", "R, S"),
-        ("two or four requests in flight, thinking on, temperature 0",
-         "`--parallel 2 -c 32768` or `--parallel 4 -c 65536`", "R"),
+        ("two or four requests in flight, temperature 0",
+         "`--parallel 2 -c 32768` or `--parallel 4 -c 65536`", "R, V"),
         ("prompts of 65,536 tokens or more", f"`{long_}`; short responses finish sooner without MTP (see above)",
          "J"),
         ("power limit", "420 W, or 350 W for less energy per token", "K"),
@@ -244,11 +254,12 @@ def front(f: dict) -> str:
              "pass."),
         "\n".join(["| case | setting | phase |", "|---|---|---|"] + [f"| {a} | {b} | {c} |" for a, b, c in rows]),
         para(f"The card held at most {f['peak'][0]:,} of its 24,123 MiB at a context of 16,384 (Q),",
-             f"{f['peak'][1]:,} at 114,688 (J) and {f['peak'][2]:,} with four requests in flight at 65,536 (R).",
-             "M, J and K ran on a274a3948 with [#33778](https://github.com/ggml-org/llama.cpp/pull/33778), Q, R",
-             "and S on 4897f0762. S tested depth 2 on prompts not used to choose it: it held with one request at a",
-             "time, and with two and four in flight it was not decided. [The full table](docs/settings.md) has the",
-             "other settings, some tried only with the card overclocked."),
+             f"{f['peak'][1]:,} at 114,688 (J) and {f['peak'][2]:,} with four requests in flight at 65,536",
+             f"({f['peak_flight']}). M, J and K ran on a274a3948 with",
+             "[#33778](https://github.com/ggml-org/llama.cpp/pull/33778), Q, R, S and V on 4897f0762. S and V tested",
+             "depth 2 on prompts not used to choose it: it held with one request at a time (S) and, with thinking on,",
+             "with two and four in flight (V); with thinking off in flight, V's prompts chose it.",
+             "[The full table](docs/settings.md) has the other settings, some tried only with the card overclocked."),
     ])
 
 
@@ -256,6 +267,7 @@ def texts() -> dict:
     f = facts()
     q2, m2, (j65, j113), (t, two, four), (s_on, s_off) = f["q2"], f["m2"], f["j"], f["r"], f["s"]
     mmap, read = f["default_load"], f["table"][0]
+    v_on, v_off = f["v"][:2], f["v"][2:]
     need(float(q2) > 1.3 and float(m2) > 1.3 and float(read) > float(mmap), "a figure turned the sentence over")
     both = f"{float(j65):.2f}" == f"{float(j113):.2f}"
     (n, crashed), (z, _) = f["crash"]
@@ -277,10 +289,11 @@ def texts() -> dict:
         ("thinking off, temperature 0", "the same depth",
          f"{float(t):.2f} times as fast as without speculation (R), and {float(s_off):.2f} on prompts not used to "
          "choose the depth (S)"),
-        ("two or four requests in flight, thinking on, temperature 0",
+        ("two or four requests in flight, temperature 0",
          "the same depth, with `--parallel 2 -c 32768` or `--parallel 4 -c 65536`",
-         f"the full server {float(two):.2f} and {float(four):.2f} times as fast as without speculation (R); on other "
-         "prompts the depth was not decided (S)"),
+         f"with thinking on, the full server {float(two):.2f} and {float(four):.2f} times as fast as without "
+         f"speculation (R), and {float(v_on[0]):.2f} and {float(v_on[1]):.2f} on prompts not used to choose the depth "
+         f"(V); with it off, {float(v_off[0]):.2f} and {float(v_off[1]):.2f}, on prompts that chose it (V)"),
         ("truncated drafts", "leave `--spec-draft-p-min` at 0",
          f"every truncated setting {f['cut'][0]} to {f['cut'][1]} % slower than depth 1 (E)"),
         ("other speculation", "none (tried on MT-Bench's first turns only)",
@@ -323,8 +336,8 @@ def texts() -> dict:
              "the depth chosen. llama.cpp's default draft depth is 3, so `--spec-draft-n-max 2` is needed:"),
         COMMAND,
         para(f"The card held at most {f['peak'][0]:,} of its 24,123 MiB in Q's run (context 16,384), and",
-             f"{f['peak'][1]:,} in J's (context 114,688, f16); in R's, with four requests in flight and a",
-             f"context of 65,536, {f['peak'][2]:,}. Letters in brackets name the phase a figure comes",
+             f"{f['peak'][1]:,} in J's (context 114,688, f16); in {f['peak_flight']}'s, with four requests in flight",
+             f"and a context of 65,536, {f['peak'][2]:,}. Letters in brackets name the phase a figure comes",
              "from. Not every phase ran this build or these clocks: B, D, E and L2 ran on a274a3948 with the card",
              "overclocked, so their tok/s do not compare with Q's; J, K and M ran on a274a3948 with #33778, at stock",
              "clocks."),
@@ -335,16 +348,18 @@ def texts() -> dict:
              "build lacks #33702, which 4897f0762 holds. Its description says that before the change prompt",
              "processing was 9 to 10 % slower with MTP than without, and that the change narrowed the gap. This",
              "was not measured again ([limits](#what-these-results-do-not-cover))."),
-        para("With thinking off and with two or four requests in flight, depth 1 with either MTP layer was shown",
-             "more than 2 % slower than the new layer at depth 2 (R). With two or four in flight, with or without",
+        para("With thinking off one request at a time, and with thinking on with two or four in flight, depth 1",
+             "with either MTP layer was shown more than 2 % slower than the new layer at depth 2 (R). With thinking",
+             "off in flight, depth 1 with the new layer was also shown more than 2 % slower than depth 2 (V). With",
+             "thinking on and two or four in flight, with or without",
              f"MTP, only {f['alike'][0]} to {f['alike'][1]} of 100 prompts got the same response in every block as",
              "they got one at a time (P)."),
         para("R's figures are for temperature 0, prompts of Phase H's kind and responses of up to 2,048 tokens, and",
-             "S's for the same on other prompts from the same sources.",
-             "Numbers in flight other than one, two and four, and thinking off with more than one request in",
-             "flight, were not measured, and nothing is recommended for them. The command sets no temperature, so",
-             "the server samples at the file's default unless a request sets `temperature` to 0. The runs of Q, R",
-             "and S also passed `--no-cache-prompt -cram 0`, so their figures are with the prompt cache off."),
+             "S's and V's for the same on other prompts from the same sources.",
+             "Numbers in flight other than one, two and four were not measured, and nothing is recommended for them.",
+             "The command sets no temperature, so the server samples at the file's default unless a request sets",
+             "`temperature` to 0. The runs of Q, R, S and V also passed `--no-cache-prompt -cram 0`, so their figures",
+             "are with the prompt cache off."),
     ]), "docs/findings.md, the words used": words})
 
 

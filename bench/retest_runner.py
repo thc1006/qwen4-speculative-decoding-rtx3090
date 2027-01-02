@@ -102,6 +102,7 @@ import random
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 import select
@@ -768,6 +769,7 @@ def _longctx() -> list[tuple[str, str, str]]:
 H_PROMPT_FILE = "bench/prompts/h_prompts.jsonl"
 # Phase S's run reads its own file under the same rules (bench/S_HARNESS.md); its load pilot reads Phase H's
 S_PROMPT_FILE = "bench/prompts/s_prompts.jsonl"
+V_PROMPT_FILE = "bench/prompts/v_prompts.jsonl"
 W_PROMPT_FILE = "bench/prompts/w_prompts.jsonl"
 PROMPT_FILE_REL = H_PROMPT_FILE                       # the file BENCH_PROMPTS=h100 read
 H_FILE_SHA = ""
@@ -780,6 +782,8 @@ def _h100() -> list[tuple[str, str, str]]:
     global H_FILE_SHA, PROMPT_FILE_REL
     if os.environ.get("BENCH_S_RUN", "").strip().lower() == "on" and not _env_bool("BENCH_LOAD_PILOT", False):
         PROMPT_FILE_REL = S_PROMPT_FILE
+    if os.environ.get("BENCH_V_RUN", "").strip().lower() == "on" and not _env_bool("BENCH_LOAD_PILOT", False):
+        PROMPT_FILE_REL = V_PROMPT_FILE
     if os.environ.get("BENCH_W_RUN", "").strip().lower() == "on" and not _env_bool("BENCH_LOAD_PILOT", False):
         PROMPT_FILE_REL = W_PROMPT_FILE
     path = Path(__file__).resolve().parent / "prompts" / Path(PROMPT_FILE_REL).name
@@ -1448,6 +1452,30 @@ def _t_predictions():
     return _T_PRED
 
 
+# Phase V (analysis/v_predictions.py): Phase S's harness with twenty arms, each with two or four requests in
+# flight, thinking on and off, the control under two names of its own, and its own prompt file
+V_RUN = os.environ.get("BENCH_V_RUN", "").strip().lower()
+if V_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_V_RUN={V_RUN!r} is not on or off")
+V_RUN = V_RUN == "on"
+if V_RUN and not S_RUN:
+    sys.exit("BENCH_V_RUN=on is Phase V's, on Phase S's harness: it needs BENCH_S_RUN=on")
+if V_RUN and T_RUN:
+    sys.exit("BENCH_V_RUN=on and BENCH_T_RUN=on are two phases' runs: set one")
+_V_PRED = None
+
+
+def _v_predictions():
+    """analysis/v_predictions.py, loaded by its path once when first needed, as Phase T's is."""
+    global _V_PRED
+    if _V_PRED is None:
+        spec = importlib.util.spec_from_file_location(
+            "v_predictions_of_runner", Path(__file__).resolve().parents[1] / "analysis" / "v_predictions.py")
+        _V_PRED = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_V_PRED)
+    return _V_PRED
+
+
 # Phase W (analysis/w_predictions.py): seven arms on the second host with both clocks locked, one block an
 # invocation, on Phase P's harness with Phase S's collapse detector and its own prompt file
 W_RUN = os.environ.get("BENCH_W_RUN", "").strip().lower()
@@ -1584,7 +1612,10 @@ def q_after_broken(rows: list[dict]) -> bool:
 def p_parse_arm(arm: str) -> dict | None:
     """Phase P: `parse_stream_arm` of the name without its Phase P suffix, with `think` (False for a
     `-think0` name) and `concurrency` (the N of a `-c<N>` suffix, 2 to CONC_MAX, else None). The inner
-    name may carry no `-c<N>` of its own: a level is Phase P's suffix alone."""
+    name may carry no `-c<N>` of its own: a level is Phase P's suffix alone. Under BENCH_V_RUN=on,
+    `v_parse_arm`."""
+    if V_RUN:
+        return v_parse_arm(arm)
     name, think, conc = arm, True, None
     if name.endswith(P_THINK0) and len(name) > len(P_THINK0):
         name, think = name[:-len(P_THINK0)], False
@@ -1598,6 +1629,19 @@ def p_parse_arm(arm: str) -> dict | None:
     if p is None or p.get("concurrency"):
         return None
     return {**p, "concurrency": conc, "think": think}
+
+
+def v_parse_arm(arm: str) -> dict | None:
+    """Phase V: `parse_stream_arm` of the name without its suffixes, outermost first `-c2` or `-c4`, `-think0`
+    and the control's `-aa1` or `-aa2`, with `concurrency` and `think`; None without a level of its own. An
+    `-aa` name is the arm of the same name without it: the same file, argv and request bodies."""
+    m = re.fullmatch(r"(.+?)(?:-aa[12])?(-think0)?-c([24])", arm)
+    if not m:
+        return None
+    p = parse_stream_arm(m.group(1))
+    if p is None or p.get("concurrency"):
+        return None
+    return {**p, "concurrency": int(m.group(3)), "think": m.group(2) is None}
 
 
 def arm_thinks(arm: str) -> bool:
@@ -3983,7 +4027,8 @@ def build_schedule(arms: list[str], repeats: int, mode: str) -> list[list[str]]:
         # condition's sub-block (`s_sub_block`). The exact arms are held here: a retry's invocation runs one
         S_ = _s_square()
         if (arms, repeats, SCHEDULE_SEED) != (list(S_.ARMS), S_.SUPER_BLOCKS, S_.SEED):
-            sys.exit(f"BENCH_S_RUN=on: the square is Phase {'T' if T_RUN else 'S'}'s {len(S_.ARMS)} arms in the order "
+            sys.exit(f"BENCH_S_RUN=on: the square is Phase {'V' if V_RUN else 'T' if T_RUN else 'S'}'s "
+                     f"{len(S_.ARMS)} arms in the order "
                      f"{', '.join(S_.ARMS)}, in {S_.SUPER_BLOCKS} super-blocks with seed {S_.SEED}, not "
                      f"{', '.join(arms)} in {repeats} with seed {SCHEDULE_SEED}")
         return [[a for x in S_.schedule() if x["super"] == s for a in x["arms"]] for s in range(S_.SUPER_BLOCKS)]
@@ -5070,15 +5115,25 @@ def _s_predictions():
     return _S_PRED
 
 
+def _v_square():
+    """Phase V's square under Phase S's names: its twenty arms (the control's among them), super-blocks, seed,
+    sub-blocks and prompt file."""
+    V_ = _v_predictions()
+    return types.SimpleNamespace(ARMS=V_.ARMS + V_.AA_ARMS, SUPER_BLOCKS=V_.SUB_BLOCKS, SEED=V_.SEED,
+                                 schedule=V_.schedule, PROMPTS=V_.PROMPTS, PROMPTS_SHA=V_.PROMPTS_SHA)
+
+
 def _s_square():
-    """The arms, super-blocks, seed and sub-blocks of the BENCH_S_RUN square: Phase T's, or Phase S's."""
-    return _t_predictions() if T_RUN else _s_predictions()
+    """The arms, super-blocks, seed and sub-blocks of the BENCH_S_RUN square: Phase V's, Phase T's, or Phase
+    S's."""
+    return _v_square() if V_RUN else _t_predictions() if T_RUN else _s_predictions()
 
 
 def s_sub_block(arm: str, row: int) -> int:
     """The sub-block of its condition that `arm` runs in Phase S's super-block `row`: the index its record
     carries."""
-    return next(x["sub"] for x in _s_predictions().schedule() if x["super"] == row and arm in x["arms"])
+    sched = (_v_square() if V_RUN else _s_predictions()).schedule()
+    return next(x["sub"] for x in sched if x["super"] == row and arm in x["arms"])
 
 
 _D_REPORT = None
@@ -5882,9 +5937,11 @@ def r_problems(arms: list[str]) -> list[str]:
 
 def s_problems(arms: list[str]) -> list[str]:
     """Phase S's refusals (bench/S_HARNESS.md), beside Phase P's one file: each arm one of the sixteen; the
-    run's prompt file Phase S's, and its load pilot's never that one."""
-    S_ = _s_predictions()
-    out = [f"BENCH_S_RUN=on: {a} is not one of Phase S's {len(S_.ARMS)} arms"
+    run's prompt file Phase S's, and its load pilot's never that one. Under BENCH_V_RUN=on the same of Phase
+    V's twenty arms and its file."""
+    S_ = _v_square() if V_RUN else _s_predictions()
+    who = "V" if V_RUN else "S"
+    out = [f"BENCH_S_RUN=on: {a} is not one of Phase {who}'s {len(S_.ARMS)} arms"
            for a in arms if parse_arm(a) is not None and a not in S_.ARMS]
     if T_RUN:
         T_ = _t_predictions()
@@ -6756,6 +6813,8 @@ def main() -> None:
         **({"r_run": True, "r_sub_blocks": _r_predictions().schedule()} if R_RUN else {}),
         # Phase S: the same of its sub-blocks (bench/S_HARNESS.md)
         **({"s_run": True, "s_sub_blocks": _s_square().schedule()} if S_RUN else {}),
+        # Phase V: its sub-blocks are the s_sub_blocks above
+        **({"v_run": True} if V_RUN else {}),
         # Phase T: the same of its own, and no host name in the record of a borrowed host
         **({"t_run": True, "host": "<host>"} if T_RUN else {}),
         # Phase W: the block, and no host name

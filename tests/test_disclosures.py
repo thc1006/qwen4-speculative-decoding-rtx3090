@@ -127,13 +127,14 @@ class TheTexts(unittest.TestCase):
         self.assertEqual(re.findall(r"^## (?!Phase )(.*)$", text, re.M),
                          ["Host and build (host A)", app.split("\n")[0][3:]])
         # the appendix follows Phase P's results, edits nothing above it, and only the sections of Phases Q, R,
-        # S, T and W follow it
+        # S, T, V and W follow it
         self.assertEqual(text.count("\n\n" + app + "\n\n## Phase Q: "), 1)
         self.assertEqual(re.findall(r"^## .*$", text[text.index(app) + len(app):], re.M),
                          ["## Phase Q: MTP at the file's default sampling, on Phase N's build",
                           "## Phase R: the settings for thinking off and for requests in flight, at stock clocks on Phase N's build",
                           "## Phase S: the README's draft depth on prompts no run has used, at stock clocks on Phase N's build",
-                         "## Phase T: Phase S's single-request conditions on a second host",
+                          "## Phase T: Phase S's single-request conditions on a second host",
+                          "## Phase V: draft depth with two and four requests in flight, thinking on and off, on prompts no run has used",
                           "## Phase W: draft depth across the card's clocks (registered before the run)"])
         self.assertLess(text.index("\n### Phase P results, "), text.index(app))
 
@@ -239,20 +240,23 @@ class TheTexts(unittest.TestCase):
         rec = DS.order_record()
         self.assertEqual([(r["phase"], r["run"]) for r in rec["rows"]], list(DS.RUN_OF.items()))
         self.assertEqual([m["run"] for m in rec["manifests"]], [run for _, run, _ in DS.MANIFESTS])
-        self.assertEqual(DS.MANIFESTS[-8:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
+        self.assertEqual(DS.MANIFESTS[-9:], [("K", "k1_20261214_155230", "b01"), ("N", "n1_20261216_103002", "sq1"),
                                              ("P", "p1_20261218_092059", "sq1"), ("Q", "q1_20261224_162816", "sq1"),
                                              ("R", "r1_20261227_091754", "sq1"), ("S", "s1_20261228_122242", "sq1"),
-                                             ("S", "s1_20261229_032951", "sq1"), ("T", "t1_20261231_141350", "sq1")])
-        # the registrations of Phases N, P, Q, R, S and T were merged on GitHub before their runs, S's before its first
+                                             ("S", "s1_20261229_032951", "sq1"), ("T", "t1_20261231_141350", "sq1"),
+                                             ("V", "v1_20270101_123000", "sq1")])
+        # the registrations of Phases N, P, Q, R, S, T and V were merged on GitHub before their runs, S's before its
+        # first
         later = (("N", "n1_20261216_103002"), ("P", "p1_20261218_092059"), ("Q", "q1_20261224_162816"),
-                 ("R", "r1_20261227_091754"), ("S", "s1_20261228_122242"), ("T", "t1_20261231_141350"))
-        for i, (ph, run) in enumerate(later, start=-6):
+                 ("R", "r1_20261227_091754"), ("S", "s1_20261228_122242"), ("T", "t1_20261231_141350"),
+                 ("V", "v1_20270101_123000"))
+        for i, (ph, run) in enumerate(later, start=-7):
             with self.subTest(phase=ph):
                 r = rec["rows"][i]
                 self.assertEqual((r["phase"], r["run"]), (ph, run))
                 self.assertLess(r["merged"][1], r["start"])
         # each run's commit is its manifest's
-        for m, (_, run, _) in zip(rec["manifests"][-7:], DS.MANIFESTS[-7:]):
+        for m, (_, run, _) in zip(rec["manifests"][-8:], DS.MANIFESTS[-8:]):
             with self.subTest(run=run):
                 env = (ROOT / "results" / run / "env.txt").read_text(encoding="utf-8")
                 self.assertEqual(m["commit"], re.search(r"^git: ([0-9a-f]{9})", env, re.M).group(1))
@@ -395,7 +399,8 @@ class TheCrossPhaseFacts(unittest.TestCase):
                        {r["offsets_zeroed"] for r in recs},
                        sum(len(r["rows"]) for r in recs if r["concurrency"] > 1 and r["arm"].startswith("spec-")))
         self.assertEqual(got, {"N": (3600, 0, {"2130,9751"}, 0), "P": (6400, 0, {"2130,9751"}, 1600),
-                               "R": (9600, 0, {"2130,9751"}, 4800), "S": (9600, 0, {"2130,9751"}, 4800)})
+                               "R": (9600, 0, {"2130,9751"}, 4800), "S": (9600, 0, {"2130,9751"}, 4800),
+                               "V": (14400, 0, {"2130,9751"}, 9600)})
         lv = DS.later()
         self.assertEqual({ph: (lv[ph]["requests"], lv[ph]["crashed"], lv[ph]["flight_mtp"]) for ph in lv},
                          {ph: (g[0], g[1], g[3]) for ph, g in got.items()})
@@ -412,21 +417,21 @@ class TheCrossPhaseFacts(unittest.TestCase):
 
     def test_the_hand_written_sentences_are_the_records(self):
         text, rec = joined(readme()), DS.upstream()
-        # the build of Phases N, P, Q, R, S and T, in Phase H's finding and on its page
+        # the build of Phases N, P, Q, R, S, T and V, in Phase H's finding and on its page
         self.assertEqual(text.count(DS.later_build_sentence()), 2)
         # Phase B, before #33682, which 4897f0762 holds; the quote is the pull request's own words
         i682 = rec["items"]["33682"]
         self.assertEqual((i682["in"]["a274a3948"], i682["in"]["4897f0762"]), (False, True))
         self.assertIn("This ran on a274a3948, before pull request #33682 gave q8_0 the decode kernel f16 already "
-                      "used; 4897f0762, the build of Phases N, P, Q, R, S and T, contains it", text)
-        self.assertEqual(text.count("4897f0762, the build of Phases N, P, Q, R, S and T, contains it"), 2)
-        # no phase compared the two cache types on that build: every server of Phases R and S kept q8_0
-        for ph in ("R", "S"):
+                      "used; 4897f0762, the build of Phases N, P, Q, R, S, T and V, contains it", text)
+        self.assertEqual(text.count("4897f0762, the build of Phases N, P, Q, R, S, T and V, contains it"), 2)
+        # no phase compared the two cache types on that build: every server of Phases R, S and V kept q8_0
+        for ph in ("R", "S", "V"):
             self.assertEqual({x[1:3] for x in DS.later()[ph]["servers"]["qwen4"]}, {("q8_0", "q8_0")})
         # Phase A's finding and row name what Phase R's report decided
         self.assertEqual(set(DS.r_settings().values()), {"new file, depth 2"})
-        self.assertIn("below 65,536 tokens; Phase R chose it for thinking off and for two and four requests in "
-                      "flight. [A](", text)
+        self.assertIn("below 65,536 tokens; Phase R chose it for thinking off one request at a time, and for two and "
+                      "four requests in flight with thinking on. [A](", text)
         self.assertIn("depth 1 was chosen. Later phases replaced it with depth 2. |", text)
         quote = re.findall(r'its description puts q8_0 at "([^"]+)"', text)
         self.assertEqual(quote, i682["quotes"])
@@ -438,7 +443,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         # CUDA and the architecture are read from the committed record, not from the script that wrote it
         self.assertEqual(re.findall(r"^nvcc: +Build cuda_(\d+\.\d+)\.", up, re.M), ["13.3"])
         self.assertIn("-DCMAKE_CUDA_ARCHITECTURES=86 ", up)
-        self.assertIn("in Phases N, P, Q, R and S upstream [`4897f0762`]", row)
+        self.assertIn("in Phases N, P, Q, R, S and V upstream [`4897f0762`]", row)
         self.assertIn("with CUDA 13.3 for sm_86 as the record's nvcc and configuration lines give them |", row)
 
     def test_the_offsets_the_runs_up_to_f_record(self):
@@ -565,7 +570,7 @@ class TheCrossPhaseFacts(unittest.TestCase):
         got = joined(prereg() + readme())
         self.assertIn("where the README gives a ratio of two settings' decode rates from llama-server by another measure, "
                       "it says so: weighted by tokens, pooled over tokens, per request or per request pair.", got)
-        self.assertIn("For Phase P's F1 to F4, the comparisons of Phases R and S with two and four requests in flight, "
+        self.assertIn("For Phase P's F1 to F4, the comparisons of Phases R, S and V with two and four requests in flight, "
                       "and the last row of Phase D's table, its figure at one request in flight included, the unit is the "
                       "arm-run: the measure is the server's rate while it was full, and the ratio of two settings' "
                       "rates is averaged over blocks.", got)
@@ -757,7 +762,7 @@ class TheTreeAsCommitted(unittest.TestCase):
                 if not re.fullmatch(r"r\d*_\d{8}_\d{6}", p.name):
                     (res / p.name).symlink_to(p)
             with mock.patch.object(DS, "RES", res), mock.patch.object(QR, "ROOT", Path(d)), \
-                    mock.patch.object(DS, "PENDING", ("R",)):
+                    mock.patch.object(DS, "PENDING", ("R", *DS.PENDING)):
                 graded, heat, vram = DS.graded_runs(), DS.heat.__wrapped__(), QR.vram_runs.__wrapped__()
                 run = res / "r1_20000101_000000"
                 (run / "sq1").mkdir(parents=True)
@@ -1432,11 +1437,11 @@ class TheTextsRefuse(unittest.TestCase):
         self.assertIn("does not decide the new file at depth 2 at its three conditions", str(e.exception))
 
     def test_a_dated_part_reads_the_runs_of_its_date(self):
-        self.assertEqual(sorted(DS.by_phase()), sorted([*DS.by_phase(DS.APPENDIX_DATE), "R", "S"]))
+        self.assertEqual(sorted(DS.by_phase()), sorted([*DS.by_phase(DS.APPENDIX_DATE), "R", "S", "V"]))
         self.assertNotIn("R", DS.heat("2026-12-25")["runs"])
         self.assertIn("Q", DS.heat("2026-12-25")["runs"])
-        self.assertEqual(sorted(DS.heat()["runs"]), sorted([*DS.heat("2026-12-25")["runs"], "R", "S", "S"]))
-        self.assertEqual(DS.offsets_read_zeroed(), [*DS.offsets_read_zeroed(DS.APPENDIX_DATE), "R", "S"])
+        self.assertEqual(sorted(DS.heat()["runs"]), sorted([*DS.heat("2026-12-25")["runs"], "R", "S", "S", "V"]))
+        self.assertEqual(DS.offsets_read_zeroed(), [*DS.offsets_read_zeroed(DS.APPENDIX_DATE), "R", "S", "V"])
         self.assertTrue(DS.existed("r1_20261227_091754", "2026-12-27"))
         self.assertFalse(DS.existed("r1_20261227_091754", "2026-12-26"))
         self.assertFalse(DS.existed("dry", "2026-12-27"))
@@ -1473,9 +1478,36 @@ class TheTextsRefuse(unittest.TestCase):
         sb["N"] = {"pr33778"}
         self.refused("server_builds", sb, "the builds by phase are not as the table says")
 
+    def test_phase_v_with_another_server(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["V"]["table"] = {("qwen4", None)}
+        self.refused("later", lv, "Phase V's server settings are not the ones the text lists")
+
+    def test_a_crash_in_phase_v(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["V"]["crashed"] = 1
+        self.refused("later", lv, "Phase V's requests in flight, or a crash in its run")
+
+    def test_phase_v_with_other_arms(self):
+        lv = {k: dict(v) for k, v in DS.later().items()}
+        lv["V"]["shapes"] = {x for x in lv["V"]["shapes"] if x[0] or x[1] != 4}
+        self.refused("later", lv, "Phase V's arms are not no speculation and the new file at depths 1 to 3")
+
+    def test_phase_vs_prompts_being_phase_ss(self):
+        real = DS.prompt_file_sha
+        with mock.patch.object(DS, "prompt_file_sha", lambda run: real(DS.S_RUN if run == DS.V_RUN else run)):
+            with self.assertRaises(SystemExit) as e:
+                DS.texts()
+        self.assertIn("Phase V's prompts are not a set of their own", str(e.exception))
+
+    def test_phase_v_on_the_other_phases_kernel(self):
+        env = dict(DS.environment())
+        env["kernel_v"] = env["kernel"]
+        self.refused("environment", env, "the runs' kernels, compilers or pinned CPUs are not as the table says")
+
     def test_a_run_not_reading_its_offsets_back_at_zero(self):
-        # the dated appendix takes the phases up to P; the steps to run a phase again name R and S too
-        self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N", "P", "R", "S"],
+        # the dated appendix takes the phases up to P; the steps to run a phase again name R, S and V too
+        self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N", "P", "R", "S", "V"],
                      "the offsets read back at zero")
         self.refused("offsets_read_zeroed", ["G", "H", "M", "I", "J", "K", "N", "P"], "the steps to run again name")
 
@@ -1488,7 +1520,7 @@ class TheTextsRefuse(unittest.TestCase):
             zero = all("\ngraphics_clock_offset=0\n" in "\n" + t and "\nmemory_transfer_rate_offset=0\n" in "\n" + t
                        for t in texts)
             with self.subTest(phase=ph):
-                self.assertEqual(zero, ph in ("G", "H", "M", "I", "J", "K", "N", "P", "R", "S"))
+                self.assertEqual(zero, ph in ("G", "H", "M", "I", "J", "K", "N", "P", "R", "S", "V"))
                 self.assertEqual(zero, ph in DS.offsets_read_zeroed())
 
     def test_another_set_of_runs_recording_the_offsets(self):

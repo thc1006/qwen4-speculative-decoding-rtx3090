@@ -19,11 +19,16 @@ differ, and they are corrected within one question of one phase only.
 | Requests in flight, server full, thinking on | two in flight | R | 1.2229 | 1.2148 to 1.2311 | 99.44 % |
 | Requests in flight, server full, thinking on | four in flight | R | 1.1855 | 1.1729 to 1.1983 | 99.44 % |
 | Requests in flight, server full, thinking on | four in flight, other prompts | S | 1.1795 | 1.1600 to 1.1993 | 99.58 % |
+| Requests in flight, server full, thinking on | two in flight, a third set of prompts | V | 1.2222 | 1.2186 to 1.2258 | 99.58 % |
+| Requests in flight, server full, thinking on | four in flight, a third set of prompts | V | 1.1774 | 1.1720 to 1.1829 | 99.58 % |
+| Requests in flight, server full, thinking off | two in flight, a third set of prompts | V | 1.2645 | 1.2577 to 1.2713 | 99.58 % |
+| Requests in flight, server full, thinking off | four in flight, a third set of prompts | V | 1.1865 | 1.1623 to 1.2112 | 99.58 % |
 
 Phase J compares each prompt over as many tokens as the shortest response to it had.
 Phase S's other prompts are 100 that were not used to choose the depth; with two in flight it did not judge depth 2.
+Phase V's are a third set of 100; with thinking off they are the prompts that chose the depth.
 
-Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md), [`analysis/q_report_q1_20261224_162816.md`](../../analysis/q_report_q1_20261224_162816.md), [`analysis/i_report_i1_20261212_075103.md`](../../analysis/i_report_i1_20261212_075103.md), [`analysis/p_report_p1_20261218_092059.md`](../../analysis/p_report_p1_20261218_092059.md), [`analysis/j_report_j1_20261213_055404.md`](../../analysis/j_report_j1_20261213_055404.md), [`analysis/r_report_r1_20261227_091754.md`](../../analysis/r_report_r1_20261227_091754.md), [`analysis/s_report_s1_20261229_032951.md`](../../analysis/s_report_s1_20261229_032951.md).
+Sources: [`analysis/m_report_m1_20261210_164550.md`](../../analysis/m_report_m1_20261210_164550.md), [`analysis/q_report_q1_20261224_162816.md`](../../analysis/q_report_q1_20261224_162816.md), [`analysis/i_report_i1_20261212_075103.md`](../../analysis/i_report_i1_20261212_075103.md), [`analysis/p_report_p1_20261218_092059.md`](../../analysis/p_report_p1_20261218_092059.md), [`analysis/j_report_j1_20261213_055404.md`](../../analysis/j_report_j1_20261213_055404.md), [`analysis/r_report_r1_20261227_091754.md`](../../analysis/r_report_r1_20261227_091754.md), [`analysis/s_report_s1_20261229_032951.md`](../../analysis/s_report_s1_20261229_032951.md), [`analysis/v_report_v1_20270101_123000.md`](../../analysis/v_report_v1_20270101_123000.md).
 
 ## Figure 2: draft depth (Phase M)
 
