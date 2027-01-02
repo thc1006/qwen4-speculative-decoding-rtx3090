@@ -34,9 +34,10 @@ def problems(s: dict) -> list[str]:
     return [f"{k}={s[k]:g} (want {v})" for k, v in want.items() if s[k] != v]
 
 
-def recorded_ok(text: str) -> bool:
+def recorded_ok(text: str, driver: str = "") -> bool:
     """Whether a card state bench/t_run.py wrote (env.txt's `card:` line, gpu_state_after.txt) is the registered one:
-    an RTX 3090 at offsets 0 and 350 W, set, enforced and default, on the registered driver."""
+    an RTX 3090 at offsets 0 and 350 W, set, enforced and default, on the registered driver (`driver`: another phase's, in
+    place of Phase T's)."""
     try:
         s = json.loads(text)
     except json.JSONDecodeError:
@@ -44,7 +45,7 @@ def recorded_ok(text: str) -> bool:
     return isinstance(s, dict) and (s.get("graphics_clock_offset"), s.get("memory_clock_offset"),
                                     s.get("power_limit_w"), s.get("enforced_power_limit_w"),
                                     s.get("default_limit_w"), s.get("card"), s.get("driver")) == (
-        0, 0, T.POWER_LIMIT_W, T.POWER_LIMIT_W, T.POWER_LIMIT_W, "NVIDIA GeForce RTX 3090", T.DRIVER)
+        0, 0, T.POWER_LIMIT_W, T.POWER_LIMIT_W, T.POWER_LIMIT_W, "NVIDIA GeForce RTX 3090", driver or T.DRIVER)
 
 
 def main(argv: list[str]) -> int:

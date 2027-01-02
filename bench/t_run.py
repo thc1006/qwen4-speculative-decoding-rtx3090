@@ -113,7 +113,9 @@ def registration_problems(text: str) -> list[str]:
                                                          "analysis/t_predictions.py --section prints it"]
 
 
-def card_state(card) -> tuple[dict, list[str]]:
+def card_state(card, driver: str = "") -> tuple[dict, list[str]]:
+    """The card as read, and why it is not the registered one; `driver`: another phase's, in place of Phase T's."""
+    driver = driver or T.DRIVER
     s = t_gate.state(card)
     bad = t_gate.problems(s)
     k = card.k
@@ -124,8 +126,8 @@ def card_state(card) -> tuple[dict, list[str]]:
              pcie_width=k.uint("nvmlDeviceGetCurrPcieLinkWidth"))
     if ident["card"] != "NVIDIA GeForce RTX 3090":
         bad.append(f"card {ident['card']}")
-    if ident["driver"] != T.DRIVER:
-        bad.append(f"driver {ident['driver']}, not the registered {T.DRIVER}")
+    if ident["driver"] != driver:
+        bad.append(f"driver {ident['driver']}, not the registered {driver}")
     if s["default_limit_w"] != T.POWER_LIMIT_W:
         bad.append(f"default limit {s['default_limit_w']} W")
     if card.processes():
@@ -168,13 +170,15 @@ def kernel_log_readable() -> None:
     out_of(shlex.split(T.KERNEL_LOG_CMD.replace("{since}", str(int(time.time())))), cwd=ROOT)
 
 
-def host_checks(record) -> list[str]:
-    """The host before anything heavy reads it: its facts, memory, load, package timers and the stop file."""
+def host_checks(record, kernel: str = "") -> list[str]:
+    """The host before anything heavy reads it: its facts, memory, load, package timers and the stop file; `kernel`:
+    another phase's, in place of Phase T's."""
+    kernel = kernel or T.KERNEL
     bad = []
     for x in host_facts():
         record(x)
-    if kernel_release() != T.KERNEL:
-        bad.append(f"kernel {kernel_release()}, not the registered {T.KERNEL}")
+    if kernel_release() != kernel:
+        bad.append(f"kernel {kernel_release()}, not the registered {kernel}")
     if meminfo("MemAvailable") < MEM_AVAILABLE_GIB << 20:
         bad.append(f"less than {MEM_AVAILABLE_GIB} GiB of memory available")
     load = loadavg()
@@ -291,9 +295,12 @@ class Driver:
         self.watcher = None
         self.pids = out / ".pids"
 
-    def start_watcher(self, median: float | None) -> None:
-        argv = ["taskset", "-c", T.SAMPLER_CPU, sys.executable, "bench/t_watch.py", str(self.out),
+    def watcher_argv(self, median: float | None) -> list[str]:
+        return ["taskset", "-c", T.SAMPLER_CPU, sys.executable, "bench/t_watch.py", str(self.out),
                 "--cgroup", str(self.cg)] + (["--cpu-median", repr(median)] if median is not None else [])
+
+    def start_watcher(self, median: float | None) -> None:
+        argv = self.watcher_argv(median)
         with open(self.out / "watch.console", "w") as log:
             self.watcher = subprocess.Popen(argv, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         for _ in range(100):

@@ -770,6 +770,7 @@ H_PROMPT_FILE = "bench/prompts/h_prompts.jsonl"
 # Phase S's run reads its own file under the same rules (bench/S_HARNESS.md); its load pilot reads Phase H's
 S_PROMPT_FILE = "bench/prompts/s_prompts.jsonl"
 V_PROMPT_FILE = "bench/prompts/v_prompts.jsonl"
+W_PROMPT_FILE = "bench/prompts/w_prompts.jsonl"
 PROMPT_FILE_REL = H_PROMPT_FILE                       # the file BENCH_PROMPTS=h100 read
 H_FILE_SHA = ""
 H_ALL_PROMPTS: list[tuple[str, str, str]] = []
@@ -783,6 +784,8 @@ def _h100() -> list[tuple[str, str, str]]:
         PROMPT_FILE_REL = S_PROMPT_FILE
     if os.environ.get("BENCH_V_RUN", "").strip().lower() == "on" and not _env_bool("BENCH_LOAD_PILOT", False):
         PROMPT_FILE_REL = V_PROMPT_FILE
+    if os.environ.get("BENCH_W_RUN", "").strip().lower() == "on" and not _env_bool("BENCH_LOAD_PILOT", False):
+        PROMPT_FILE_REL = W_PROMPT_FILE
     path = Path(__file__).resolve().parent / "prompts" / Path(PROMPT_FILE_REL).name
     want = os.environ.get("BENCH_PROMPT_FILE_SHA", "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", want):
@@ -1471,6 +1474,35 @@ def _v_predictions():
         _V_PRED = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(_V_PRED)
     return _V_PRED
+
+
+# Phase W (analysis/w_predictions.py): seven arms on the second host with both clocks locked, one block an
+# invocation, on Phase P's harness with Phase S's collapse detector and its own prompt file
+W_RUN = os.environ.get("BENCH_W_RUN", "").strip().lower()
+if W_RUN not in ("", "on", "off"):
+    sys.exit(f"BENCH_W_RUN={W_RUN!r} is not on or off")
+W_RUN = W_RUN == "on"
+if W_RUN and not P_RUN:
+    sys.exit("BENCH_W_RUN=on is Phase W's, on Phase P's harness: it needs BENCH_P_RUN=on")
+if W_RUN and (R_RUN or S_RUN or T_RUN):
+    sys.exit("BENCH_W_RUN=on is its own phase: set none of BENCH_R_RUN, BENCH_S_RUN and BENCH_T_RUN")
+_W_PRED = None
+
+
+def _w_predictions():
+    """analysis/w_predictions.py, loaded by its path once when first needed, as Phase T's is."""
+    global _W_PRED
+    if _W_PRED is None:
+        spec = importlib.util.spec_from_file_location(
+            "w_predictions_of_runner", Path(__file__).resolve().parents[1] / "analysis" / "w_predictions.py")
+        _W_PRED = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_W_PRED)
+    return _W_PRED
+
+
+def _second_host():
+    """The module of the phase that runs on the second host, Phase T or W, or None."""
+    return _t_predictions() if T_RUN else _w_predictions() if W_RUN else None
 # Phase Q (bench/Q_HARNESS.md, item 2): Phase N's build, argv and Qwen4 file, one request at a time with
 # resume, at each arm's own sampling: an arm's name is Phase N's Qwen4 arm with Phase Q's suffixes, outermost
 # first `-prob` (probabilistic drafts), `-s<N>` (the seed) and `-t1` (the file's default sampling), read by
@@ -1912,11 +1944,11 @@ if PROMPT_SET_NAME == "h100" or J_LONG:
         _nb = importlib.util.module_from_spec(_nb_spec)
         _nb_spec.loader.exec_module(_nb)
         _record_rel = _nb.RECORD_REL
-        if T_RUN:
-            _record_rel = _t_predictions().BUILD_RECORD
-            if H_RECORD_SHA != _t_predictions().BUILD_RECORD_SHA:
-                sys.exit(f"BENCH_T_RUN=on: the second host's build record is sha256 "
-                         f"{_t_predictions().BUILD_RECORD_SHA}, not {H_RECORD_SHA}")
+        if T_RUN or W_RUN:
+            _record_rel = _second_host().BUILD_RECORD
+            if H_RECORD_SHA != _second_host().BUILD_RECORD_SHA:
+                sys.exit(f"BENCH_{'T' if T_RUN else 'W'}_RUN=on: the second host's build record is sha256 "
+                         f"{_second_host().BUILD_RECORD_SHA}, not {H_RECORD_SHA}")
         try:
             _n_build = _nb.read_record(H_RECORD_SHA, Path(__file__).resolve().parents[1], rel=_record_rel)
         except _nb.RecordError as e:
@@ -2321,8 +2353,8 @@ def vram_temp() -> float | str:
     the same evidence, and ERRATA A16 is an entry about a quantity nothing
     recorded.
     """
-    if T_RUN:
-        return "unavailable: Phase T reads none, as reading it needs root"
+    if T_RUN or W_RUN:
+        return f"unavailable: Phase {'T' if T_RUN else 'W'} reads none, as reading it needs root"
     pci = _gpu_pci()
     if pci.startswith("unavailable: "):
         return pci
@@ -4450,7 +4482,7 @@ def _g_gate(arm: str, rep: int, k: int) -> dict:
 
 def _t_headroom() -> dict:
     """The second host's card also drives a desktop, whose share moves (PREREGISTRATION.md, Phase T)."""
-    return {"headroom_mib": _t_predictions().TEARDOWN_HEADROOM_MIB} if T_RUN else {}
+    return {"headroom_mib": _second_host().TEARDOWN_HEADROOM_MIB} if T_RUN or W_RUN else {}
 
 
 def _g_stop(proc: subprocess.Popen, mem_before) -> dict:
@@ -5301,7 +5333,7 @@ def run_arm_p(arm: str, rep: int, results: list) -> dict:
                              offsets_zeroed=gate_clocks, crash_gate=CRASH_GATE, block=BLOCK, streamed=True,
                              since_ready_s=t_req0 - inst["ready_perf"])
                     if LOAD_PILOT:
-                        r.update(r_collapse_facts(arm, r) if R_RUN or S_RUN else p_collapse_facts(r))
+                        r.update(r_collapse_facts(arm, r) if R_RUN or S_RUN or W_RUN else p_collapse_facts(r))
                     with lock:
                         rows.append(r)
                     if LOAD_PILOT:
@@ -5840,7 +5872,7 @@ def p_problems(arms: list[str]) -> list[str]:
     if len(set(P_PILOT_LONG)) != len(P_PILOT_LONG):
         out.append("BENCH_P_PILOT_LONG names a prompt twice")
     # Phase T's arms have one request in flight each, so its load pilot sends no further prompts
-    if LOAD_PILOT and not P_PILOT_LONG and not T_RUN:
+    if LOAD_PILOT and not P_PILOT_LONG and not (T_RUN or W_RUN):
         out.append("a load pilot of BENCH_P_RUN=on sends each MTP arm at N in flight BENCH_P_PILOT_LONG's prompts too")
     # the registered hang, in the run and in its load pilot alike (bench/run_d.sh passes the section's limit to
     # both; the pilot waits REQUEST_TIMEOUT_DEFAULT and records whether each request came within this one)
@@ -5852,6 +5884,8 @@ def p_problems(arms: list[str]) -> list[str]:
         out += r_problems(arms)
     if S_RUN:
         out += s_problems(arms)
+    if W_RUN:
+        out += w_problems(arms)
     return out
 
 
@@ -5924,6 +5958,31 @@ def s_problems(arms: list[str]) -> list[str]:
                    f"server before the run")
     if not LOAD_PILOT and H_FILE_SHA != S_.PROMPTS_SHA:
         out.append(f"BENCH_S_RUN=on: the run reads {S_.PROMPTS}, sha256 {S_.PROMPTS_SHA}, not a file of sha256 "
+                   f"{H_FILE_SHA or 'none'}")
+    return out
+
+
+def w_problems(arms: list[str]) -> list[str]:
+    """Phase W's refusals: each arm one of its seven; one repeat in the given order, a block's registered one; the
+    second host's kernel log reader, crash gate and CPUs; the run's prompt file W's, and its load pilot's never
+    that one."""
+    W_ = _w_predictions()
+    out = [f"BENCH_W_RUN=on: {a} is not one of Phase W's {len(W_.ARMS)} arms"
+           for a in arms if parse_arm(a) is not None and a not in W_.ARMS]
+    if (ORDER_MODE, REPEATS) != ("cyclic", 1):
+        out.append(f"BENCH_W_RUN=on runs one repeat in the block's order, BENCH_ORDER=cyclic BENCH_REPEATS=1, not "
+                   f"{ORDER_MODE} {REPEATS}")
+    # nothing here may ask for root on the borrowed host
+    for name, got, want in (("BENCH_KERNEL_LOG_CMD", KERNEL_LOG_CMD, W_.KERNEL_LOG_CMD),
+                            ("BENCH_CRASH_GATE", CRASH_GATE, shlex.split(W_.CRASH_GATE)),
+                            ("BENCH_PIN_CPUS", PIN_CPUS, W_.SERVER_CPUS)):
+        if got != want:
+            out.append(f"BENCH_W_RUN=on: {name} is {got!r}, not Phase W's {want!r}")
+    if LOAD_PILOT and H_FILE_SHA == W_.PROMPTS_SHA:
+        out.append(f"BENCH_W_RUN=on: a load pilot reads Phase H's file: no prompt of {W_.PROMPTS} reaches a "
+                   f"server before the run")
+    if not LOAD_PILOT and H_FILE_SHA != W_.PROMPTS_SHA:
+        out.append(f"BENCH_W_RUN=on: the run reads {W_.PROMPTS}, sha256 {W_.PROMPTS_SHA}, not a file of sha256 "
                    f"{H_FILE_SHA or 'none'}")
     return out
 
@@ -6273,7 +6332,7 @@ def h_problems(arms: list[str]) -> list[str]:
     if THINK != "on":
         out.append("BENCH_PROMPTS=h100 sends no chat_template_kwargs: thinking at the template's default, BENCH_THINK=on")
     # Phase T never sets the offsets: its gate, which `s_problems` requires, reads them as 0 through NVML
-    t_gate = T_RUN and CRASH_GATE == shlex.split(_t_predictions().CRASH_GATE)
+    t_gate = (T_RUN or W_RUN) and CRASH_GATE == shlex.split(_second_host().CRASH_GATE)
     if not zeroed_gate_clocks(CRASH_GATE) and not t_gate:
         out.append(f"BENCH_PROMPTS=h100 runs with both clock offsets at 0: the crash gate must be "
                    f"`bash bench/gpu_state.sh --expect-zeroed GMAX,MMAX`, not {' '.join(CRASH_GATE)!r}")
@@ -6758,6 +6817,8 @@ def main() -> None:
         **({"v_run": True} if V_RUN else {}),
         # Phase T: the same of its own, and no host name in the record of a borrowed host
         **({"t_run": True, "host": "<host>"} if T_RUN else {}),
+        # Phase W: the block, and no host name
+        **({"w_run": True, "w_block": BLOCK, "host": "<host>"} if W_RUN else {}),
         # Phase I: which arms stream, what every request adds, and where the client ran
         **({"stream": True, "nostream_suffix": NOSTREAM_SUFFIX or None,
             "arm_streamed": {a: arm_is_streamed(a) for a in arms},
@@ -6790,6 +6851,7 @@ def main() -> None:
                         "condition's sub-block; balanced within each condition's sub-blocks, not within a repeat"}
            if S_RUN and ORDER_MODE == "williams" else {}),
         **({"ordering": _t_predictions().ORDERING} if T_RUN and ORDER_MODE == "williams" else {}),
+        **({"ordering": _w_predictions().ORDERING} if W_RUN else {}),
         "gpu_fields": GPU_FIELDS,
         "nvidia_smi": nvidia_smi(),
     }

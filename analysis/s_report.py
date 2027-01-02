@@ -178,14 +178,15 @@ def prompt_sha(text: str | None = None) -> str | None:
 
 
 # ------------------------------------------------------------------ arm-runs and requests ----
-def armrun_problem(res, arm: str, man: dict, want: dict | None, mapped0, order: list[str]) -> str | None:
+def armrun_problem(res, arm: str, man: dict, want: dict | None, mapped0, order: list[str],
+                   n: int | None = None) -> str | None:
     """Why an arm-run does not count, or None: Phase P's checks, its server held by bench/s_control.py's checks of
-    the new file and the arm's depth."""
+    the new file and the arm's depth. `n`: its requests in flight, for an arm Phase S does not have."""
     if not isinstance(res, dict):
         return "no record"
     if res.get("crashed"):
         return "crashed"
-    n = level(arm)
+    n = level(arm) if n is None else n
     servers = res.get("servers") or []
     if len(servers) != 1:
         return f"{len(servers)} server instances, not one"

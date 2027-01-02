@@ -10019,3 +10019,78 @@ or prediction score.
 
 **Activity.** `ACTIVITY.txt` records no tool call in the run's measured
 window, no subagent and no SSH login. It found no breach of the activity rule.
+
+## Phase W: draft depth across the card's clocks (registered before the run)
+
+Registered before any Phase W load pilot or run. On the second host, before this was committed, llama.cpp had been built for this phase and the model file checked there against its sha256, and each of the four clock pairs below had been locked under a CUDA test load that is not llama.cpp, before and after the upgrade below; no Phase W arm had been started there. `python3 analysis/w_predictions.py --section` prints this section whole. Any later revision is listed at the end of this section with what had run by then.
+
+**Why.** In Phase K, on the study host, a lower power limit lowered the card's SM clock by a different amount for each depth, and per unit of clock depth 3's rate moved least and no speculation's most (elasticities 0.525 and 0.614; depth 1's 0.578, depth 2's 0.564). A power limit moves the clock the card picks; Phase W locks the clocks instead and asks whether the depths' rates, against depth 2's, change with the core clock or with the memory clock.
+
+**The second host.** Phase T's: its card, 350 W power limit, clock offsets of 0, a desktop session or the login screen, and other people who use it. Its NVIDIA driver and kernel are 580.196.11 and 7.0.0-56-generic, not Phase T's 580.196.07 and 7.0.0-44-generic: the host's own unattended upgrade installed them on 2027-01-01, after Phase T's run and after this phase's build, and the host was rebooted into both on 2027-01-02. Their packages are held with `apt-mark` until the phase ends, and neither the load pilot nor a block starts on any other. After that reboot, with nobody logged in, the login screen's shell took about 20 MiB of the card's memory a second once the screen had blanked, so the login screen does not blank during this phase.
+
+**Clock pairs.** Core and memory clock both locked with `nvidia-smi -lgc` and `-lmc` before each block and unlocked after it:
+
+| pair | core, MHz | memory, MHz | |
+|---|---|---|---|
+| g1695m9501 | 1695 | 9501 | the reference |
+| g1200m9501 | 1200 | 9501 |  |
+| g1695m5001 | 1695 | 5001 |  |
+| g1200m5001 | 1200 | 5001 |  |
+
+Under the test load, on that driver and kernel, each pair held in every sample, and the card drew 147 to 257 W, below the limit.
+
+**Arms.** Seven, one request at a time, at temperature 0 and seed 42, at most 2,048 tokens: with thinking on no speculation and `draft-mtp` at depths 1, 2, 3 and 4, and with thinking off depths 2 and 3. The model file and its two splits, llama.cpp's commit and every other flag and request field are Phase S's for one request in flight.
+
+1. `baseline-u4897f07-mtp1207`
+2. `spec-mtpe-n1-u4897f07-mtp1207`
+3. `spec-mtpe-n2-u4897f07-mtp1207`
+4. `spec-mtpe-n3-u4897f07-mtp1207`
+5. `spec-mtpe-n4-u4897f07-mtp1207`
+6. `spec-mtpe-n2-u4897f07-mtp1207-think0`
+7. `spec-mtpe-n3-u4897f07-mtp1207-think0`
+
+**Prompts.** 40 of Phase S's 100: of each of its ten kinds, the four with the lowest order key among those whose response had at least 32 tokens in every arm of Phase S's judged run and of Phase T's run. `bench/w_prompts.py` writes `bench/prompts/w_prompts.jsonl` (sha256 `3192d0994b209b1220e1b49d7a8e3e22f4a8a4d27dc591065910a0e21d5c9fb1`).
+
+**The build.** llama.cpp at Phase T's commit, built on the second host again for this phase; its record is `docs/builds/4897f0762-second-host-w.PROVENANCE.txt` (sha256 `2447b04a432049649c0f8da217511d514ad2c700f9581155a15c73af30706a75`).
+
+**Schedule.** 4 rounds. A round is one session of four blocks, one for each clock pair, in the order of a row of the 4 x 4 Williams square, the rows shuffled; each block runs the seven arms once each, in one invocation of the runner. The four blocks of a round run the arms in the same order, so that what an arm's place in a block does to its rate is the same at every clock pair; the order is a row of a 7 x 7 Williams square, the rows shuffled, one row a round (seed 20270101). `analysis/w_predictions_output.md` lists all 16 blocks.
+
+**A block** runs in a systemd unit of its own, filled in by `bench/w_units.py` from the schedule. Its root commands note and stop the daily package timers, remove the boot service's clock locks and set the block's; the driver runs as an ordinary account with `NoNewPrivileges`; whatever happens, the unit then removes the locks, and after the session's last block, or a block that did not succeed, restarts the boot service and starts the timers again. Before its checks a block waits, at most 5 minutes, for the load average to fall below 1, and before it is marked complete the driver runs the report's checks of it: a block the report would not count stops there. The units of a session start one after the other, so a stopped block ends the session. Before the pilot and each session a root timer is set which, after 8 hours, removes the locks, restarts the boot service and starts the timers whether or not a unit did; a driver does not start without it.
+
+**Interference.** Phase T's rules, with the block's core and memory clocks in place of the memory clock's (more than half of 300 or more samples under load at other clocks stops the block; more than 1 % of a block's voids it) and the stop file `/var/tmp/qwen4w-stop`.
+
+**The operator.** From the start of a session's first block to the end of its last, the operator's machine opens no SSH connection to the second host. Afterwards the operator's logs are read for this and `ACTIVITY.txt` in the session's directory says, on one line, `SSH connections to the second host from the driver's start to its end: N`; the report prints nothing without it, and a session with N above 0 does not count.
+
+**What counts.** A request counts under Phase S's rules for a streamed request with one in flight, sent with its arm's thinking, with at least 32 predicted tokens and ended by itself or by the token cap, and with thinking off no reasoning text. An arm-run counts under Phase S's checks of one (the server's argv, build, libraries and warm-up, one request in flight, every prompt answered once) and records its block. An arm-run that crashed or left no record runs again in its block, up to 2 times; the first attempt that counts is the arm-run.
+
+**Blocks and sessions that do not pass.** A block does not pass when the driver stopped it, an interference rule broke, its manifest or a retry's differs from Phase T's judged run's anywhere but where this phase's values go, its records do not give the kernel and NVIDIA driver above, its build, files or prompts are not the registered ones, a model file changed while it ran, its arms did not run in its order, its kernel log holds an Xid or could not be read, it lacks its completion mark or the card's state after it, its watcher's samples do not cover it from before its first server to its end or never show a server's own use of the card, its record does not name a load pilot that passes its control at its commit, or an arm has no counted arm-run. A round is read from its first session, by time, whose four blocks pass; a round with none is run again as a whole session. The report is given every session directory there is. Every session and every pilot is published.
+
+**Load pilot.** Before the run, at the reference pair, each of the seven arms once with the run's argv and request bodies, sent the first 2 prompts of Phase H's file. Its control is Phase T's for these arms: the card at offsets 0 and 350 W before and after it, each depth-n server logging n_max n, each MTP arm accepting at least 0.341 at depth 1, 0.256 at depth 2, 0.191 at depth 3, and 0.143 at depth 4 (depth 3's floor times depth 3's over depth 2's, which Phase S did not give), each server's peak memory at least 512 MiB under the card's, no interference, a sample in which NVML's per-process reading gives a server of the run 50 % or more, and a median of other processes' cores over 60 s windows of at most 0.5. Phase S's rules on a failed pilot, a crash and a hang apply. Every block starts only from a passing pilot at its commit, or at an ancestor of it that differs in this file alone, and takes its CPU baseline from it.
+
+**Comparisons.** 15: at each of the three pairs other than g1695m9501, depths 0, 1, 3 and 4 against depth 2 with thinking on, and depth 3 against depth 2 with thinking off. For each prompt and round, y is ln(r_d / r_2) at the pair less ln(r_d / r_2) at the reference pair, r the server's decode rate (predicted tokens over predicted time). The estimate is Phase H's over prompts and rounds, with 99.67 % intervals (two-sided, 0.05 over the 15). A prompt gives y for a round when all four of its requests count, and needs y in 3 of the 4 rounds; a comparison with more than 6 prompts short of that is not judged.
+
+No comparison is judged until all four rounds are read.
+
+| interval | verdict |
+|---|---|
+| entirely within 1 % of no change | not clearly changed |
+| entirely above +1 % | changed, higher |
+| entirely below -1 % | changed, lower |
+| anything else | undecided |
+
+**Known negative.** An arm and prompt with at least 12 of its 16 responses, counted or not, is judged, and differs when their texts are not all the same. More than 1 % of judged pairs differing: no comparison is judged.
+
+**Also reported, with no verdict.** Each arm's rate at each pair; each depth's rate against depth 2's at each pair, with a 95 % interval; the depth with the highest rate at each pair, a point estimate that no test stands behind; and the card's power and temperature under load.
+
+**What this does not control.** The known negative compares text, not time: a change of rate from something other than the clocks would read as theirs, and the rounds, the shuffled order of the clock pairs and the interference rules are what guard against it. On this card the 5001 MHz lock also puts it in another performance state (P3, not P2), so a change at 5001 MHz is the whole lock's, not the memory clock's alone.
+
+**Predictions.** Guesses from Phase K's elasticities, measured on the study host; no verdict depends on them. With 4 rounds a change near 1 % may come out undecided.
+
+1. At core 1200 MHz, memory 9501 MHz, thinking on, no speculation against depth 2 is changed, lower (about -1.7 %); depth 1 is not clearly changed (about -0.5 %); depth 3 is changed, higher (about +1.4 %).
+2. At core 1200 MHz, memory 9501 MHz, depth 4 against depth 2 with thinking on, and depth 3 against depth 2 with thinking off, each has an estimated change above 0 %.
+3. At both clock pairs with memory at 5001 MHz, thinking on, depth 3 and depth 4 against depth 2 each rise by no more than 1 % (the estimate).
+4. Each arm's response to each prompt has the same text in every round and at every clock pair.
+
+**Scoring.** Each prediction on its own. The first three are scored only when every comparison they name is judged. The fourth is wrong when the texts of any arm and prompt differ, and is not scored when none differs but an arm and prompt lacks one of its responses.
+
+**What the README says.** For this host and these prompts: which comparisons changed and by how much, which did not clearly change and which stayed undecided, and the depth with the highest measured rate at each pair, said to be a point estimate. The README's recommended setting is not changed by this phase.

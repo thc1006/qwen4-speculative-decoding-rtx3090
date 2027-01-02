@@ -1,0 +1,41 @@
+# Phase W's unit on the second host, one a block and one for the load pilot, filled in by bench/w_units.py and copied
+# to /run/systemd/system for one session (bench/W_HARNESS.md). Lines whose command starts with + run as root: they
+# name each program by its path and take nothing the run's account can write. The driver runs as @ACCOUNT@ and can
+# gain no privilege.
+[Unit]
+Description=Phase W of qwen4-speculative-decoding-rtx3090, @WHAT@ (temporary)
+@ONSUCCESS@
+
+[Service]
+Type=exec
+User=@ACCOUNT@
+SupplementaryGroups=adm
+WorkingDirectory=/var/tmp/qwen4w/home/dev/qwen4-speculative-decoding-rtx3090
+Environment=LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1
+# the timers that ran before the session are noted once, and only they are started again
+ExecStartPre=+/bin/sh -c '[ -e /run/qwen4w.timers ] || for t in apt-daily.timer apt-daily-upgrade.timer; do if /usr/bin/systemctl is-active -q "$$t"; then echo "$$t"; fi; done > /run/qwen4w.timers'
+ExecStartPre=+/usr/bin/systemctl stop apt-daily.timer apt-daily-upgrade.timer
+# the block's clocks: the boot service's locks removed, then the block's set
+ExecStartPre=+/usr/bin/nvidia-smi -rgc
+ExecStartPre=+/usr/bin/nvidia-smi -rmc
+ExecStartPre=+/usr/bin/nvidia-smi -lgc @CORE@,@CORE@
+ExecStartPre=+/usr/bin/nvidia-smi -lmc @MEM@,@MEM@
+ExecStart=/usr/bin/env HOME=/var/tmp/qwen4w/home PATH=/var/tmp/qwen4w/tools/python/cpython-3.13.18-linux-x86_64-gnu/bin:/usr/bin:/bin /var/tmp/qwen4w/tools/python/cpython-3.13.18-linux-x86_64-gnu/bin/python3 -B bench/w_run.py @ARGS@
+# whatever happened: the block's locks removed; after the session's last block, and after a block that did not
+# succeed, the boot service's locks and power limit set back and the timers started again. Between a session's blocks
+# both stay as they are: a timer started again could run a missed upgrade into the next block
+ExecStopPost=-+/usr/bin/timeout 30 /usr/bin/nvidia-smi -rgc
+ExecStopPost=-+/usr/bin/timeout 30 /usr/bin/nvidia-smi -rmc
+ExecStopPost=-+/bin/sh -c 'if [ "$$SERVICE_RESULT" = success ] && [ -n "@NEXT@" ]; then exit 0; fi; /usr/bin/systemctl try-restart nvidia-overclock.service; if [ -e /run/qwen4w.timers ]; then /usr/bin/xargs -r /usr/bin/systemctl start < /run/qwen4w.timers; /usr/bin/rm -f /run/qwen4w.timers; fi'
+NoNewPrivileges=yes
+MemoryMax=26G
+MemorySwapMax=0
+OOMScoreAdjust=500
+# a server killed for memory is a crash the runner records and retries, not the end of the run
+OOMPolicy=continue
+RuntimeMaxSec=3h
+KillMode=control-group
+TimeoutStopSec=60
+# in /run, which only root writes: a log the run's account could replace would let it choose what root appends to
+StandardOutput=append:/run/qwen4w.log
+StandardError=inherit
