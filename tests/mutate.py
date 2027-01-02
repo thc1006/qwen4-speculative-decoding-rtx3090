@@ -23418,6 +23418,18 @@ MUTATIONS += [
      'if T_RUN or W_RUN:\n            _record_rel',
      'if T_RUN:\n            _record_rel',
      'tests.test_phase_w.TheMaterial.test_the_run_reads_phase_ws_record_and_prompts'),
+    ("PW-104 Phase W's report keeps the runner's harness-tree object in a set", 'analysis/w_report.py',
+     'json.dumps(got["man"].get("harness_tree_sha"), sort_keys=True))}',
+     'got["man"].get("harness_tree_sha"))}',
+     'tests.test_w_report.Sessions.test_a_blocks_harness_identity_can_be_compared'),
+    ("PW-105 a stop's reason breaks the sessions table", 'analysis/w_report.py',
+     "cell('; '.join(why[:4]))",
+     "'; '.join(why[:4])",
+     'tests.test_w_report.Refused.test_a_stops_reason_stays_in_its_row'),
+    ('PW-106 an arm-run not counted does not say its session', 'analysis/w_report.py',
+     "notes = [f\"{s['name']} {n}\" for s in sessions",
+     'notes = [n for s in sessions',
+     'tests.test_w_report.Refused.test_an_arm_run_not_counted_is_named_with_its_session'),
 ]
 
 

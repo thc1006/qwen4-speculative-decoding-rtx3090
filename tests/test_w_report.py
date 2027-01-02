@@ -110,6 +110,8 @@ def block(bdir: Path, g: int, factor, edit=None, clocks_off: int = 0, connection
     run = bdir / "run"
     run.mkdir(parents=True)
     man = WR.expected_manifest(template(), build(), order, list(x["arms"]), g)
+    # the fields the check does not compare, as a manifest the runner wrote holds them: objects among them
+    man = {**{k: template()[k] for k in WR.FREE if k in template()}, **man}
     man["created"] = CREATED
     records = {}
     for i, arm in enumerate(x["arms"]):
@@ -249,6 +251,13 @@ class Sessions(unittest.TestCase):
             WR.reading(self.dirs[:3])
         self.assertIn(f"also holds {self.dirs[3].name}: the report is given every session", str(e.exception))
 
+    def test_a_blocks_harness_identity_can_be_compared(self):
+        """The runner writes harness_tree_sha as an object, and the report compares the blocks' in a set."""
+        self.assertIsInstance(template()["harness_tree_sha"], dict)
+        for b in self.loaded[0]["blocks"]:
+            self.assertIsInstance(b["harness"][1], str)
+            self.assertIn(template()["harness_tree_sha"]["sha"], b["harness"][1])
+
 
 class Refused(unittest.TestCase):
     """One session at a time, each with one thing wrong."""
@@ -307,13 +316,39 @@ class Refused(unittest.TestCase):
 
     def test_blocks_of_other_harness_trees_are_named(self):
         g = self.first_block()
+        tree = dict(template()["harness_tree_sha"], sha="d" * 40)
+        for field, value in (("runner_sha256", "d" * 64), ("harness_tree_sha", tree)):
+            with self.subTest(field=field):
+                def edit(man, records):
+                    man[field] = value
+                _, s = self.load(**{f"b{g:02d}": {"edit": edit}})
+                order, _ = WR.order_and_meta()
+                text = "\n".join(WR.lines([s], {1: s}, order))
+                self.assertIn("The blocks read ran 2 different harness trees", text)
+
+    def test_a_stops_reason_stays_in_its_row(self):
+        g = self.first_block()
+        d, _ = self.load()
+        (d / f"b{g:02d}" / "STOPPED.txt").write_text("2027-01-02T00:00:00+08:00 OSError: a | b\nsecond line\n",
+                                                     encoding="utf-8")
+        order, meta = WR.order_and_meta()
+        s = WR.load_session(d, template(), build(), order, meta)
+        row = next(x for x in WR.lines([s], WR.chosen_sessions([s]), order) if x.startswith(f"| {d.name} |"))
+        self.assertNotIn("\n", row)
+        self.assertIn("OSError: a \\| b second line", row)
+        self.assertEqual(row.replace("\\|", "").count("|"), 5)
+
+    def test_an_arm_run_not_counted_is_named_with_its_session(self):
+        g = self.first_block()
+        arm = W.schedule()[g]["arms"][2]
 
         def edit(man, records):
-            man["runner_sha256"] = "d" * 64
-        _, s = self.load(**{f"b{g:02d}": {"edit": edit}})
+            records[arm]["crashed"] = [{"class": "O", "phase": "x"}]
+        d, s = self.load(**{f"b{g:02d}": {"edit": edit}})
         order, _ = WR.order_and_meta()
-        text = "\n".join(WR.lines([s], {1: s}, order))
-        self.assertIn("The blocks read ran 2 different harness trees", text)
+        out = WR.lines([s], WR.chosen_sessions([s]), order)
+        self.assertTrue(any(x.startswith(f"- {d.name} b{g:02d} run {arm}: not counted, ") for x in out),
+                        [x for x in out if x.startswith("- ")])
 
     def test_a_record_without_its_list_of_crashes_is_not_counted(self):
         arm = W.schedule()[self.first_block()]["arms"][0]
