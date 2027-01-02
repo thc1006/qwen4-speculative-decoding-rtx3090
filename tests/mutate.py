@@ -22303,8 +22303,8 @@ MUTATIONS += [
      't_gate = False and CRASH_GATE',
      'tests.test_phase_t.TheRefusals.test_the_gate_is_phase_ts_alone'),
     ("PT-12 Phase T's crash gate lets any h100 run through", 'bench/retest_runner.py',
-     't_gate = (T_RUN or W_RUN) and CRASH_GATE',
-     't_gate = True and CRASH_GATE',
+     't_gate = (T_RUN or W_RUN) and CRASH_GATE == shlex.split(_second_host().CRASH_GATE)',
+     't_gate = CRASH_GATE == shlex.split(_t_predictions().CRASH_GATE)',
      'tests.test_phase_t.TheRefusals.test_the_gate_is_phase_ts_alone'),
     ("PT-13 Phase T's load pilot needs long prompts", 'bench/retest_runner.py',
      'and not P_PILOT_LONG and not (T_RUN or W_RUN):\n',
@@ -23414,9 +23414,9 @@ MUTATIONS += [
      '    if T_RUN or W_RUN:\n        return f"unavailable: Phase ',
      '    if T_RUN:\n        return f"unavailable: Phase ',
      'tests.test_phase_w.TheRefusals.test_no_vram_temperature_is_read'),
-    ("PW-103 Phase W reads Phase T's build record", 'bench/retest_runner.py',
-     '_record_rel = _second_host().BUILD_RECORD',
-     '_record_rel = _t_predictions().BUILD_RECORD',
+    ('PW-103 Phase W is left out of the second host build record', 'bench/retest_runner.py',
+     'if T_RUN or W_RUN:\n            _record_rel',
+     'if T_RUN:\n            _record_rel',
      'tests.test_phase_w.TheMaterial.test_the_run_reads_phase_ws_record_and_prompts'),
 ]
 

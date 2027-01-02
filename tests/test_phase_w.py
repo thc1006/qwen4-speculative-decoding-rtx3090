@@ -127,6 +127,7 @@ class TheLoadPilot(unittest.TestCase):
 
 class TheMaterial(unittest.TestCase):
     def test_the_run_reads_phase_ws_record_and_prompts(self):
+        self.assertEqual(refusal(kit()), "")
         m = module()
         self.assertEqual((m.H_RECORD_REL, m.H_RECORD_SHA), (W.BUILD_RECORD, kit().wrec_sha))
         self.assertEqual(m.PROMPT_FILE_REL, W.PROMPTS)
