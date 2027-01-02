@@ -361,6 +361,7 @@ def page(f: dict) -> str:
     level = lambda x: f"{x:g}"
     blocks = [
         "# Qwen4-35B-A3B on one RTX 3090 with llama.cpp",
+        f"[![DOI](https://zenodo.org/badge/DOI/{DOI}.svg)](https://doi.org/{DOI})",
         para("How fast Qwen4-35B-A3B generates text on a single 24 GB RTX 3090 under llama.cpp, and which settings",
              "change that speed. Each experiment, called a phase, was written into",
              "[PREREGISTRATION.md](PREREGISTRATION.md) and committed before it ran. The run records and the scripts",

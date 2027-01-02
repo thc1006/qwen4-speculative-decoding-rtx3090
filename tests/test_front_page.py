@@ -124,7 +124,9 @@ class TheFrontPage(unittest.TestCase):
     def test_it_cites_the_concept_doi_and_no_release(self):
         text = read("README.md")
         self.assertEqual(text.count("[10.5281/zenodo.25672528](https://doi.org/10.5281/zenodo.25672528)"), 1)
-        self.assertEqual(re.findall(r"zenodo\.(\d+)", text), ["25672528", "25672528"])
+        self.assertEqual(text.count("[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25672528.svg)]"
+                                    "(https://doi.org/10.5281/zenodo.25672528)"), 1)
+        self.assertEqual(re.findall(r"zenodo\.(\d+)", text), ["25672528"] * 4)
         self.assertIn("as [CITATION.cff](CITATION.cff) asks", " ".join(text.split()))
 
     def test_it_says_which_phases_ran_overclocked(self):

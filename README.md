@@ -1,5 +1,7 @@
 # Qwen4-35B-A3B on one RTX 3090 with llama.cpp
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25672528.svg)](https://doi.org/10.5281/zenodo.25672528)
+
 How fast Qwen4-35B-A3B generates text on a single 24 GB RTX 3090 under
 llama.cpp, and which settings change that speed. Each experiment, called a
 phase, was written into [PREREGISTRATION.md](PREREGISTRATION.md) and committed
