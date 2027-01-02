@@ -206,11 +206,13 @@ def section() -> str:
         "clock the card picks; Phase W locks the clocks instead and asks whether the depths' rates, against depth 2's, "
         "change with the core clock or with the memory clock.",
         "",
-        "**The second host.** Phase T's: its card, 350 W power limit, clock offsets of 0, a desktop session, and "
-        f"other people who use it. Its NVIDIA driver and kernel are {DRIVER} and {KERNEL}, not Phase T's "
+        "**The second host.** Phase T's: its card, 350 W power limit, clock offsets of 0, a desktop session or "
+        f"the login screen, and other people who use it. Its NVIDIA driver and kernel are {DRIVER} and {KERNEL}, not Phase T's "
         f"{T.DRIVER} and {T.KERNEL}: the host's own unattended upgrade installed them on 2027-01-01, after Phase T's run "
         "and after this phase's build, and the host was rebooted into both on 2027-01-02. Their packages are held "
-        "with `apt-mark` until the phase ends, and neither the load pilot nor a block starts on any other.",
+        "with `apt-mark` until the phase ends, and neither the load pilot nor a block starts on any other. "
+        "After that reboot, with nobody logged in, the login screen's shell took about 20 MiB of the card's memory "
+        "a second once the screen had blanked, so the login screen does not blank during this phase.",
         "",
         "**Clock pairs.** Core and memory clock both locked with `nvidia-smi -lgc` and `-lmc` before each block and "
         "unlocked after it:",

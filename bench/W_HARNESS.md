@@ -1,8 +1,9 @@
 # Phase W's harness
 
 PREREGISTRATION.md, "## Phase W:", is the rule; this is how it is carried out. The second host is borrowed: root is
-used only to lock and unlock the card's clocks, to stop and restart the package timers and the boot service and to
-run the units, and nothing of this study stays on it.
+used only to lock and unlock the card's clocks, to stop and restart the package timers and the boot service, to hold
+package and snap updates, to turn off the login screen's blanking, to reboot into the installed driver and kernel and
+to run the units, and nothing of this study stays on it.
 
 ## What is on the second host
 
@@ -58,9 +59,11 @@ one line; a line break inside the quotes would split it:
 1. Copy the repository to the second host at the registration's commit. Check that the two splits have their
    registered sha256, that `results/pilot/` there holds no pilot of a rehearsal and no earlier `/run/qwen4w.log` is
    there, that nobody else is computing on the card, and note the states of the boot service and the timers and the
-   clocks the boot service set. Choose a start that keeps `man-db` and the snap refresh that `systemctl list-timers`
-   and `snap refresh --time` show out of the run where that can be done. Ask that nobody use the host's desktop during
-   a session, and tell the host's owner when each will run.
+   clocks the boot service set. At the login screen, its blanking is off (the `gdm` user's
+   `org.gnome.desktop.session idle-delay` at 0). Choose a start that keeps `man-db` out of the run where that can be
+   done. Before the pilot and each session, hold snap refreshes for the run's length (`snap refresh --hold=8h`, which
+   lifts by itself). Ask that nobody use the host's desktop during a session, and tell the host's owner when each will
+   run.
 2. Run the unit tests on this study's host at that commit and keep their output, the commit on its first line, to go
    with the run's records. They do not run on the second host.
 3. Load pilot: set the restore timer; `python3 bench/w_units.py --account NAME --pilot --out DIR`, copy, reload, start
@@ -78,8 +81,8 @@ one line; a line break inside the quotes would split it:
    `python3 bench/t_scrub.py results/pilot/wload_* results/w1_* --words FILE`, every pilot and session, failed ones
    among them; FILE as in Phase T. Then `python3 analysis/w_report.py results/w1_*`.
 6. After the last session, remove everything under `/var/tmp/qwen4w/`, `/run/qwen4w.log` and the stop file if anyone
-   made it, `systemctl reset-failed 'qwen4w-*'`, which clears a stopped block's unit left as failed, and lift the
-   `apt-mark` hold on the driver and kernel packages set for this phase.
+   made it, `systemctl reset-failed 'qwen4w-*'`, which clears a stopped block's unit left as failed, lift the
+   `apt-mark` hold on the driver and kernel packages set for this phase, and reset the `gdm` user's `idle-delay`.
 
 A refusal before the first server writes no directory; `/run/qwen4w.log` holds what the checks read.
 
