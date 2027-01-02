@@ -103,6 +103,19 @@ class TheSwitch(unittest.TestCase):
         self.assertEqual((m.W_RUN, m.PROMPT_FILE_REL), (False, m.H_PROMPT_FILE))
 
 
+class TheCollapse(unittest.TestCase):
+    def test_the_load_pilots_rows_are_read_by_phase_rs_detector(self):
+        # as tests.test_phase_s: nearly every draft accepted over more than 256 drafted tokens, which Phase P's
+        # detector calls collapsed at depth 1 and Phase R's, which Phase W keeps, only from depth 2
+        arms = [W.arm(d) for d in (1, 2, 3)]     # the pattern's steps of 4 are all that depth 3 drafts
+        k = WKit({"max_tokens": 600, "stream": {"pattern": [4] * 400 + [3] * 20 + [2]}})
+        p = TP.run_held(self, k, timeout=600, BENCH_ARMS=",".join(arms), BENCH_LOAD_PILOT="on",
+                        BENCH_PROMPT_FILE_SHA=k.h_sha)
+        self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
+        for arm, rule in zip(arms, [None, "acceptance", "acceptance"]):
+            self.assertEqual([x.get("collapse") for x in k.record(arm, 0)["rows"]], [rule, rule], arm)
+
+
 class TheLoadPilot(unittest.TestCase):
     def test_no_prompt_of_the_run_reaches_it(self):
         k = WKit()
