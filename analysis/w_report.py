@@ -364,7 +364,7 @@ def load_block(bdir: Path, template: dict, build: dict, order: list[str], meta: 
     return {"g": g, "round": x["round"], "clock": x["clock"], "rows": rows, "answered": answered,
             "not_counted": not_counted, "missing": missing, "problems": problems, "notes": got["notes"],
             "power": power, "dir": bdir, "harness": (got["man"].get("runner_sha256"),
-                                                     got["man"].get("harness_tree_sha"))}
+                                                     json.dumps(got["man"].get("harness_tree_sha"), sort_keys=True))}
 
 
 def block_gate(bdir: Path, median: float, end: float) -> list[str]:
@@ -541,6 +541,11 @@ def pct(x: float) -> str:
     return f"{(math.exp(x) - 1) * 100:+.2f}"
 
 
+def cell(text: str) -> str:
+    """A table cell on one line: a stop's reason can run over several, and a pipe would start another cell."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
 def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> list[str]:
     tab = table(chosen)
     kn = known_negative(answered(chosen), order)
@@ -553,7 +558,7 @@ def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> li
             why.append(f"{len(s['blocks'])} of its {len(W.CLOCKS)} blocks")
         read = chosen.get(s["round"]) is s
         out.append(f"| {s['name']} | {s['round']} | {'yes' if read else 'no'} | "
-                   f"{'' if read else '; '.join(why[:4]) or 'an earlier session of the round passes'} |")
+                   f"{'' if read else cell('; '.join(why[:4])) or 'an earlier session of the round passes'} |")
     out += ["", f"Rounds read: {len(chosen)} of {W.ROUNDS}. Counted requests: {len(tab)}.", ""]
     if len(chosen) < W.ROUNDS:
         out += [f"No comparison is judged until all {W.ROUNDS} rounds are read.", ""]
@@ -602,7 +607,7 @@ def lines(sessions: list[dict], chosen: dict[int, dict], order: list[str]) -> li
     out += ["", "## Predictions", ""]
     for text, held in predictions_held(est, kn):
         out.append(f"- {'held' if held else 'did not hold' if held is False else 'not judged'}: {text}")
-    notes = [n for s in sessions for b in s["blocks"] for n in b["notes"]]
+    notes = [f"{s['name']} {n}" for s in sessions for b in s["blocks"] for n in b["notes"]]
     if notes:
         out += ["", "## Arm-runs not counted", ""] + [f"- {n}" for n in notes]
     return out
