@@ -79,8 +79,8 @@ def control(pilot: Path) -> dict:
     for marker, what in (("STOPPED.txt", "the pilot was stopped"), ("INTERFERENCE.json", "an interference")):
         if (pilot / marker).exists():
             why.append(f"{what}: {(SC.D.read_text(pilot / marker) or '').strip()[:300]}")
-    if not t_gate.recorded_ok(SC.D.read_text(pilot / "gpu_state_after.txt") or ""):
-        why.append("the card at offsets 0 and 350 W at the end of the pilot is not recorded")
+    if not t_gate.recorded_ok(SC.D.read_text(pilot / "gpu_state_after.txt") or "", driver=W.DRIVER):
+        why.append("the card at offsets 0 and 350 W on the registered driver at the end of the pilot is not recorded")
     if not (pilot / "BLOCK_COMPLETE").exists():
         why.append("the driver did not write BLOCK_COMPLETE")
     sub = pilot / SUB

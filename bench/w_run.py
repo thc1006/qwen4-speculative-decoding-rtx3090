@@ -141,12 +141,12 @@ def preflight(env: dict[str, str], build: dict, record, block: int | None) -> di
     """Phase T's preflight with this phase's registration, stop file, build record and prompts, the restore timer and
     a wait for the load the block before left."""
     settle(record)
-    bad = t_run.host_checks(record)
+    bad = t_run.host_checks(record, kernel=W.KERNEL)
     bad += unit_problems(block)
     if Path(W.STOP_FILE).exists():
         bad.append(f"a file at {W.STOP_FILE}")
     card = t_watch.Card()
-    state, card_bad = t_run.card_state(card)
+    state, card_bad = t_run.card_state(card, driver=W.DRIVER)
     bad += card_bad
     record("card: " + json.dumps(state, sort_keys=True))
     t_run.kernel_log_readable()
@@ -334,7 +334,7 @@ def main(argv: list[str]) -> int:
         if t_watch.service_started() != facts["service"] or t_watch.packages_changed(start) is not False:
             raise Stop("the boot service was started again, or a package changed or dpkg.log could not be read")
         record("at the end: the boot service not started again, no NVIDIA or CUDA package changed")
-        state, bad = t_run.card_state(t_watch.Card())
+        state, bad = t_run.card_state(t_watch.Card(), driver=W.DRIVER)
         (out / "gpu_state_after.txt").write_text(json.dumps(state, sort_keys=True) + "\n", encoding="utf-8")
         if bad:
             raise Stop("the card at the end: " + "; ".join(bad))

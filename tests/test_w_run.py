@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import datetime as dt
 import hashlib
+import json
 import re
 import signal
 import subprocess
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "analysis"))
 sys.path.insert(0, str(ROOT / "bench"))
 import s_plan  # noqa: E402
+import t_gate  # noqa: E402
 import t_predictions as T  # noqa: E402
 import t_run  # noqa: E402
 import w_control  # noqa: E402
@@ -26,6 +28,7 @@ import w_prompts  # noqa: E402
 import w_run  # noqa: E402
 import w_units  # noqa: E402
 import w_watch  # noqa: E402
+import tests.test_t_driver as TD  # noqa: E402
 
 
 def scratch(case: unittest.TestCase) -> Path:
@@ -446,7 +449,9 @@ class ThePreflight(unittest.TestCase):
                 out = "CUDA0: NVIDIA GeForce RTX 3090 (24115 MiB, 23000 MiB free)\n"
             return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
 
-        stubs = {"host_checks": lambda record: [], "card_state": lambda card: ({}, []),
+        # the checks are asked for this phase's kernel and driver, not Phase T's
+        stubs = {"host_checks": lambda record, **kw: [] if kw == {"kernel": W.KERNEL} else [f"asked {kw}"],
+                 "card_state": lambda card, **kw: ({}, [] if kw == {"driver": W.DRIVER} else [f"asked {kw}"]),
                  "kernel_log_readable": lambda: None, "git_state": lambda: ("a" * 40, 0),
                  "clone_problems": lambda *a: [], "loadavg": lambda: 0.1}
         section = change.get("section", W.section())    # before STOP_FILE, which the section prints, is changed
@@ -465,7 +470,11 @@ class ThePreflight(unittest.TestCase):
         return w_run.preflight({"LLAMA_SERVER_BIN": build["server"]}, build, lambda x: None, 0)
 
     def test_a_clean_host_passes(self):
-        self.assertEqual(self.run_preflight(), {"head": "a" * 40, "service": "123"})
+        try:
+            got = self.run_preflight()
+        except t_run.Stop as e:
+            self.fail(str(e))
+        self.assertEqual(got, {"head": "a" * 40, "service": "123"})
 
     def test_the_stop_file_the_model_files_and_the_registration_each_refuse(self):
         d = scratch(self)
@@ -531,7 +540,8 @@ class TheEndOfABlock(unittest.TestCase):
                    mock.patch.object(w_run.t_watch, "Card", lambda: None),
                    mock.patch.object(w_run.t_watch, "service_started", lambda: "s"),
                    mock.patch.object(w_run.t_watch, "packages_changed", lambda start: False),
-                   mock.patch.object(w_run.t_run, "card_state", lambda card: ({}, [])),
+                   mock.patch.object(w_run.t_run, "card_state",
+                                     lambda card, **kw: ({}, [] if kw == {"driver": W.DRIVER} else [f"asked {kw}"])),
                    mock.patch.object(w_run.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(
                        argv, 0, stdout="no entries\n", stderr="")),
                    mock.patch.object(w_run.w_report, "block_gate", gate), mock.patch.object(sys, "stdout"),
@@ -558,6 +568,41 @@ class TheEndOfABlock(unittest.TestCase):
         self.assertFalse((out / "BLOCK_COMPLETE").exists())
         self.assertIn("the block would not count: no counted", (out / "STOPPED.txt").read_text(encoding="utf-8"))
         self.assertTrue((out / "kernel.log").is_file())
+
+
+class TheSecondHostsVersions(unittest.TestCase):
+    def test_the_card_is_held_to_this_phases_driver(self):
+        self.assertNotEqual((W.KERNEL, W.DRIVER), (T.KERNEL, T.DRIVER))
+        state, bad = t_run.card_state(TD.FakeCard(driver=W.DRIVER), driver=W.DRIVER)
+        self.assertEqual(bad, [])
+        self.assertTrue(t_gate.recorded_ok(json.dumps(state), driver=W.DRIVER))
+        self.assertFalse(t_gate.recorded_ok(json.dumps(state)), "Phase T's check")
+        self.assertIn(f"driver {T.DRIVER}, not the registered {W.DRIVER}",
+                      t_run.card_state(TD.FakeCard(), driver=W.DRIVER)[1])
+
+    def test_the_host_is_held_to_this_phases_kernel(self):
+        with mock.patch.object(t_run, "host_facts", lambda: []), \
+                mock.patch.object(t_run, "kernel_release", lambda: W.KERNEL), \
+                mock.patch.object(t_run, "meminfo", lambda key: 30 << 20), \
+                mock.patch.object(t_run, "loadavg", lambda: 0.1), \
+                mock.patch.object(T, "STOP_FILE", str(scratch(self) / "stop")), \
+                mock.patch.object(t_run.subprocess, "run", lambda a, **k: subprocess.CompletedProcess(
+                    a, 0, stdout="active\n" if a[-1] == t_run.t_watch.BOOT_SERVICE else "inactive\n")):
+            self.assertEqual(t_run.host_checks(lambda line: None, kernel=W.KERNEL), [])
+            self.assertEqual(t_run.host_checks(lambda line: None),
+                             [f"kernel {W.KERNEL}, not the registered {T.KERNEL}"])
+
+    def test_the_pilots_control_reads_the_card_against_this_phases_driver(self):
+        pilot = scratch(self) / "wload_20270102_210000"
+        pilot.mkdir()
+        card = {"graphics_clock_offset": 0, "memory_clock_offset": 0, "power_limit_w": T.POWER_LIMIT_W,
+                "enforced_power_limit_w": T.POWER_LIMIT_W, "default_limit_w": T.POWER_LIMIT_W,
+                "card": "NVIDIA GeForce RTX 3090"}
+        why = "the card at offsets 0 and 350 W on the registered driver at the end of the pilot is not recorded"
+        for driver, refused in ((W.DRIVER, False), (T.DRIVER, True)):
+            with self.subTest(driver=driver):
+                (pilot / "gpu_state_after.txt").write_text(json.dumps(dict(card, driver=driver)), encoding="utf-8")
+                self.assertEqual(why in w_control.control(pilot)["reasons"], refused)
 
 
 class TheControl(unittest.TestCase):

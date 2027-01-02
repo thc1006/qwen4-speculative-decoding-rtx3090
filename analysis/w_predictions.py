@@ -109,7 +109,10 @@ def verdict(lo: float, hi: float) -> str:
 
 
 # ------------------------------------------------------------------ the second host ----
-# the host of Phase T: its kernel, driver, power limit, CPUs and interference rules are that registration's
+# the host of Phase T: its power limit, CPUs and interference rules are that registration's. Its kernel and
+# NVIDIA driver are not: its own unattended upgrade installed others on 2027-01-01, after Phase T's run
+KERNEL = "7.0.0-56-generic"
+DRIVER = "580.196.11"
 ROOT_DIR = "/var/tmp/qwen4w"
 HOME_DIR = f"{ROOT_DIR}/home"
 STOP_FILE = "/var/tmp/qwen4w-stop"
@@ -193,8 +196,8 @@ def section() -> str:
         "",
         "Registered before any Phase W load pilot or run. On the second host, before this was committed, llama.cpp had "
         "been built for this phase and the model file checked there against its sha256, and each of the four clock "
-        "pairs below had been locked once under a CUDA test load that is not llama.cpp; no Phase W arm had been started "
-        "there. `python3 analysis/w_predictions.py --section` prints this section whole. Any later revision is listed "
+        "pairs below had been locked under a CUDA test load that is not llama.cpp, before and after the upgrade below; "
+        "no Phase W arm had been started there. `python3 analysis/w_predictions.py --section` prints this section whole. Any later revision is listed "
         "at the end of this section with what had run by then.",
         "",
         "**Why.** In Phase K, on the study host, a lower power limit lowered the card's SM clock by a different amount "
@@ -203,8 +206,11 @@ def section() -> str:
         "clock the card picks; Phase W locks the clocks instead and asks whether the depths' rates, against depth 2's, "
         "change with the core clock or with the memory clock.",
         "",
-        "**The second host.** Phase T's: its card, driver (580.196.07), kernel (7.0.0-44-generic), 350 W power limit, "
-        "clock offsets of 0, a desktop session, and other people who use it.",
+        "**The second host.** Phase T's: its card, 350 W power limit, clock offsets of 0, a desktop session, and "
+        f"other people who use it. Its NVIDIA driver and kernel are {DRIVER} and {KERNEL}, not Phase T's "
+        f"{T.DRIVER} and {T.KERNEL}: the host's own unattended upgrade installed them on 2027-01-01, after Phase T's run "
+        "and after this phase's build, and the host was rebooted into both on 2027-01-02. Their packages are held "
+        "with `apt-mark` until the phase ends, and neither the load pilot nor a block starts on any other.",
         "",
         "**Clock pairs.** Core and memory clock both locked with `nvidia-smi -lgc` and `-lmc` before each block and "
         "unlocked after it:",
@@ -215,7 +221,8 @@ def section() -> str:
     out += [f"| {clock_name(c)} | {c[0]} | {c[1]} | {'the reference' if c == REF else ''} |" for c in CLOCKS]
     out += [
         "",
-        "Under the test load each pair held in every sample, and the card drew 147 to 254 W, below the limit.",
+        "Under the test load, on that driver and kernel, each pair held in every sample, and the card drew 147 to "
+        "257 W, below the limit.",
         "",
         f"**Arms.** Seven, one request at a time, at temperature 0 and seed 42, at most {NP.CAP:,} tokens: with "
         "thinking on no speculation and `draft-mtp` at depths 1, 2, 3 and 4, and with thinking off depths 2 and 3. "
@@ -269,7 +276,8 @@ def section() -> str:
         "",
         "**Blocks and sessions that do not pass.** A block does not pass when the driver stopped it, an interference "
         "rule broke, its manifest or a retry's differs from Phase T's judged run's anywhere but where this phase's "
-        "values go, its build, files or prompts are not the registered ones, a model file changed while it ran, its "
+        "values go, its records do not give the kernel and NVIDIA driver above, its build, files or prompts are not the "
+        "registered ones, a model file changed while it ran, its "
         "arms did not run in its order, its kernel log holds an Xid or could not be read, it lacks its completion "
         "mark or the card's state after it, its watcher's samples do not cover it from before its first server to "
         "its end or never show a server's own use of the card, its record does not name a load pilot that passes its "

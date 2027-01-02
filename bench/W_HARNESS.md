@@ -78,7 +78,8 @@ one line; a line break inside the quotes would split it:
    `python3 bench/t_scrub.py results/pilot/wload_* results/w1_* --words FILE`, every pilot and session, failed ones
    among them; FILE as in Phase T. Then `python3 analysis/w_report.py results/w1_*`.
 6. After the last session, remove everything under `/var/tmp/qwen4w/`, `/run/qwen4w.log` and the stop file if anyone
-   made it, and `systemctl reset-failed 'qwen4w-*'`, which clears a stopped block's unit left as failed.
+   made it, `systemctl reset-failed 'qwen4w-*'`, which clears a stopped block's unit left as failed, and lift the
+   `apt-mark` hold on the driver and kernel packages set for this phase.
 
 A refusal before the first server writes no directory; `/run/qwen4w.log` holds what the checks read.
 

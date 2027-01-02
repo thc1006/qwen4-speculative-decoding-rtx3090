@@ -274,14 +274,14 @@ def env_problems(env: str) -> list[str]:
     """A block's or the pilot's env.txt: a clean commit, the registered kernel, the kernel log, the build's record
     and the card at offsets 0 and 350 W."""
     out = [f"env.txt has no line matching {p}" for p in ENV_LINES if not re.search(p, env, re.M)]
-    if not re.search(rf"^kernel: {re.escape(TR.T.KERNEL)}$", env, re.M):
+    if not re.search(rf"^kernel: {re.escape(W.KERNEL)}$", env, re.M):
         out.append("env.txt does not record the registered kernel")
     if not re.search(rf"^build's record: {re.escape(W.BUILD_RECORD)} sha256 {W.BUILD_RECORD_SHA}; \d+ files, "
                      rf"0 differences$", env, re.M):
         out.append("env.txt does not record every file of the build with its record's sha256")
     card = re.search(r"^card: (.*)$", env, re.M)
-    if not card or not t_gate.recorded_ok(card.group(1)):
-        out.append("env.txt does not record the card at offsets 0 and 350 W before the block")
+    if not card or not t_gate.recorded_ok(card.group(1), driver=W.DRIVER):
+        out.append("env.txt does not record the card at offsets 0 and 350 W on the registered driver before the block")
     return out
 
 
@@ -333,8 +333,8 @@ def load_block(bdir: Path, template: dict, build: dict, order: list[str], meta: 
         if not (bdir / "BLOCK_COMPLETE").exists():
             problems.append("no BLOCK_COMPLETE")
         end = TR.epoch(D.read_text(bdir / "BLOCK_COMPLETE") or "")
-    if not t_gate.recorded_ok(D.read_text(bdir / "gpu_state_after.txt") or ""):
-        problems.append("the card at offsets 0 and 350 W after the block is not recorded")
+    if not t_gate.recorded_ok(D.read_text(bdir / "gpu_state_after.txt") or "", driver=W.DRIVER):
+        problems.append("the card at offsets 0 and 350 W on the registered driver after the block is not recorded")
     xids = D.kernel_xids(bdir)          # None for no file and for text that is not a kernel log, `UNAVAILABLE` too
     if xids is None:
         problems.append("no readable kernel log")

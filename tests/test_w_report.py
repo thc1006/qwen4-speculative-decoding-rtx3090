@@ -136,8 +136,8 @@ def write_block_files(bdir: Path, g: int, clocks_off: int = 0) -> None:
     x = W.schedule()[g]
     card = {"graphics_clock_offset": 0, "memory_clock_offset": 0, "power_limit_w": T.POWER_LIMIT_W,
             "enforced_power_limit_w": T.POWER_LIMIT_W, "default_limit_w": T.POWER_LIMIT_W,
-            "card": "NVIDIA GeForce RTX 3090", "driver": T.DRIVER}
-    env = [f"git: {COMMIT} 0 modified tracked files", f"kernel: {T.KERNEL}",
+            "card": "NVIDIA GeForce RTX 3090", "driver": W.DRIVER}
+    env = [f"git: {COMMIT} 0 modified tracked files", f"kernel: {W.KERNEL}",
            "kernel log: read by journalctl -k before the run",
            f"build's record: {W.BUILD_RECORD} sha256 {W.BUILD_RECORD_SHA}; 15 files, 0 differences",
            "card: " + json.dumps(card), f"pilot: 0  run: w1  seed: {W.SEED}",
@@ -435,6 +435,24 @@ class Refused(unittest.TestCase):
         (bdir / "BLOCK_COMPLETE").unlink()
         got = WR.load_block(bdir, template(), build(), order, meta, None)
         self.assertIn("no BLOCK_COMPLETE", got["problems"])
+
+    def test_phase_ts_kernel_and_driver_do_not_count(self):
+        g = self.first_block()
+        d, s = self.load()
+        bdir = d / f"b{g:02d}"
+        order, meta = WR.order_and_meta()
+        for name, old, new, want in (
+                ("env.txt", f"kernel: {W.KERNEL}", f"kernel: {T.KERNEL}", "the registered kernel"),
+                ("env.txt", W.DRIVER, T.DRIVER, "on the registered driver before the block"),
+                ("gpu_state_after.txt", W.DRIVER, T.DRIVER, "on the registered driver after the block")):
+            with self.subTest(want=want):
+                f = bdir / name
+                before = f.read_text(encoding="utf-8")
+                self.assertIn(old, before)
+                f.write_text(before.replace(old, new), encoding="utf-8")
+                got = WR.load_block(bdir, template(), build(), order, meta, None)
+                self.assertTrue(any(want in p for p in got["problems"]), got["problems"])
+                f.write_text(before, encoding="utf-8")
 
     def test_a_manifest_field_other_than_registered(self):
         g = self.first_block()
